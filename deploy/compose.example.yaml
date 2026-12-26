@@ -1,0 +1,111 @@
+# Reference only. External reverse proxy, identities, private settings and image pins are required.
+# Use a separate deployment directory; never point a test stack at existing data.
+name: meshcentral-example
+
+x-base: &base
+  restart: "no" # Review restart policy before deployment.
+  pull_policy: never
+  stop_grace_period: 120s
+  security_opt: [no-new-privileges:true]
+
+# The external MCP backend, never the Pi extension or stdio launcher.
+x-mcp: &mcp
+  <<: *base
+  image: "${MCP_REPOSITORY:?reviewed backend repository}@sha256:${MCP_SHA256:?reviewed backend digest}"
+  user: "${MCP_UID:?nonroot UID}:${MCP_GID:?nonroot GID}"
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: ["/tmp:noexec,nosuid,nodev,size=32m"]
+  healthcheck:
+    test: [CMD, node, -e, 'require("node:net").connect(8080,"127.0.0.1").on("connect",function(){this.end()})']
+    interval: 15s
+    timeout: 3s
+    start_period: 10s
+  logging:
+    options: {max-size: 5m, max-file: "3"}
+
+services:
+  mongodb:
+    <<: *base
+    image: "mongo@sha256:${MONGO_SHA256:?reviewed MongoDB digest}"
+    user: "${MONGO_UID:?nonroot UID}:${MONGO_GID:?nonroot GID}"
+    # Provision and verify database users separately before enabling the app.
+    command: [mongod, --auth, --bind_ip_all]
+    networks: [database]
+    volumes:
+      - {type: bind, source: ./state/mongodb/data, target: /data/db, bind: {create_host_path: false}}
+      - {type: bind, source: ./state/mongodb/config, target: /data/configdb, bind: {create_host_path: false}}
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --norc, --eval, 'quit(db.adminCommand({ping:1}).ok ? 0 : 1)']
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  meshcentral:
+    <<: *base
+    image: "ghcr.io/ylianst/meshcentral@sha256:${MESH_SHA256:?reviewed MeshCentral digest}"
+    user: "${MESH_UID:?nonroot UID}:${MESH_GID:?nonroot GID}"
+    entrypoint: [node, meshcentral/meshcentral.js]
+    stop_signal: SIGINT
+    depends_on:
+      mongodb: {condition: service_healthy}
+    networks: [database, mesh_edge]
+    volumes:
+      - {type: bind, source: ./state/meshcentral/data, target: /opt/meshcentral/meshcentral-data, bind: {create_host_path: false}}
+      - {type: bind, source: ./state/meshcentral/files, target: /opt/meshcentral/meshcentral-files, bind: {create_host_path: false}}
+      - {type: bind, source: ./state/meshcentral/web, target: /opt/meshcentral/meshcentral-web, bind: {create_host_path: false}}
+      - {type: bind, source: ./state/meshcentral/backups, target: /opt/meshcentral/meshcentral-backups, bind: {create_host_path: false}}
+
+  mcp-reader:
+    <<: *mcp
+    profiles: [reader]
+    networks: [mcp_reader]
+    command: [reader]
+    secrets:
+      - {source: mcp_policy, target: server.json}
+      - {source: reader_mesh, target: mesh.json}
+      - {source: reader_clients, target: clients.json}
+
+  mcp-operator:
+    <<: *mcp
+    profiles: [operator]
+    networks: [mcp_operator]
+    command: [operator]
+    secrets:
+      - {source: operator_policy, target: server.json}
+      - {source: operator_mesh, target: mesh.json}
+      - {source: operator_clients, target: clients.json}
+
+  mcp-cleanup:
+    <<: *mcp
+    profiles: [cleanup]
+    networks: [mcp_cleanup]
+    command: [cleanup]
+    secrets:
+      - {source: cleanup_policy, target: server.json}
+      - {source: cleanup_mesh, target: mesh.json}
+      - {source: cleanup_clients, target: clients.json}
+
+networks:
+  database: {internal: true}
+  mesh_edge: {external: true, name: "${MESH_EDGE_NETWORK:?external proxy network for MeshCentral}"}
+  # Only the external proxy should join each role bridge. No host gateway.
+  mcp_reader: &role_bridge
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  mcp_operator: *role_bridge
+  mcp_cleanup: *role_bridge
+
+secrets:
+  mcp_policy: {file: ./mcp/policy.json}
+  operator_policy: {file: ./secrets/operator/server.json}
+  cleanup_policy: {file: ./secrets/cleanup/server.json}
+  reader_mesh: {file: ./secrets/reader/mesh.json}
+  reader_clients: {file: ./secrets/reader/clients.json}
+  operator_mesh: {file: ./secrets/operator/mesh.json}
+  operator_clients: {file: ./secrets/operator/clients.json}
+  cleanup_mesh: {file: ./secrets/cleanup/mesh.json}
+  cleanup_clients: {file: ./secrets/cleanup/clients.json}
