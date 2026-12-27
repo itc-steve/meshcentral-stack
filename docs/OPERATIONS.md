@@ -17,6 +17,23 @@ The examples below are tool arguments, not shell commands. Names and device-prov
 
 Statistics cover the approved groups, not necessarily the entire server. The ordinary list is limited to 100 records. Search accepts text or an exact node ID and cannot be combined with a view. Unavailable server CPU, memory and uptime are unknown, not zero. Label comparisons never rename devices.
 
+### Find devices by account
+
+Use one filter at a time with `mesh_list_devices`, without `view`:
+
+| Match | Arguments |
+| --- | --- |
+| Exact account, any domain | `{"user":"Administrator"}` |
+| Exact domain account | `{"user":"OFFICE\\alex"}` |
+| Exact sign-in address | `{"user":"alex@example.org"}` |
+| Part of an account name | `{"userContains":"alex","limit":25}` |
+
+Both account filters ignore case and include offline devices. A bare name matches the account portion, not the domain, device label or hostname. `Administrator` matches `PC01\Administrator` but not `Administrator2`.
+
+Account searches return `{ total, devices, nextOffset }`. Each device appears once per result set. Repeat the filter with `offset` set to `nextOffset` until it is `null` (up to 100 devices per page). Each page reads fresh inventory, so matches can change between requests.
+
+Account searches, device `search` results and `mesh_device_status` include `lastReportedUsers`: an array of `{ account, upn }` entries, `[]` for no reported users, or `null` if unknown. The sign-in address (`upn`) may be `null`. This is the last reported active user list, **not** a sign-in history or proof of ownership. It can be stale offline or cleared on sign-out. Keep account results and client history private. Unfiltered lists, fleet statistics and review views omit accounts.
+
 ## Interactive access
 
 Only enable privileged roles on a trusted workstation after testing denial, cancellation, target changes and a single approval against disposable devices. These clients need an interactive Pi host, not a second stdio registration.

@@ -58,6 +58,8 @@ test('stdio exposes only the three local inventory operations', async t => {
   assert.doesNotMatch(description, /__mesh_delete_devices/);
   assert.deepEqual(schema.properties.view.enum, ['oldest_offline', 'name_mismatches', 'stats']);
   assert.equal(schema.properties.search.maxLength, 128);
+  assert.match(description, /lastReportedUsers/);
+  for (const key of ['user', 'userContains', 'offset']) assert.ok(schema.properties[key]);
   assert.equal(schema.additionalProperties, false);
   for (const args of [{ view: 'delete' }, { limit: 0 }, { limit: 101 }, { confirm: true }]) {
     const result = await client.callTool({ name: 'mesh_list_devices', arguments: args });

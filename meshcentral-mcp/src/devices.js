@@ -8,12 +8,26 @@ const groups = z.record(groupId, z.array(z.object({
 })));
 const times = z.record(nodeId, z.int().positive());
 
-export function devices({ nodes, limit, skip, filter }, allowedGroups) {
+const accountNames = z.array(z.string().trim().min(1).max(320).regex(/^[^\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]+$/u)).nullable().catch(null);
+
+export function lastReportedUsers(node) {
+  const users = accountNames.parse(node.users ?? null);
+  if (!users?.length) return users;
+  // The UI pairs UPNs by index, but the agent can retain old UPNs across sign-outs.
+  const upns = accountNames.parse(node.upnusers ?? null);
+  return users.map((account, i) => ({ account, upn: upns?.length === users.length ? upns[i] : null }));
+}
+
+export function devices({ nodes, limit, skip, filter }, allowedGroups, includeUsers = false) {
   // A partial inventory cannot establish oldest-first order or verify removal.
   if (limit || skip || filter) throw new Error('Partial inventory');
   if (allowedGroups && Object.keys(nodes).some(id => !allowedGroups.includes(id))) throw new Error('Unexpected group');
   const rows = Object.entries(groups.parse(nodes)).flatMap(([meshid, list]) =>
-    list.map(({ _id, name, rname, conn }) => ({ _id, name, meshid, conn, computerName: rname ?? null })));
+    list.map(({ _id, name, rname, conn }, i) => {
+      const row = { _id, name, meshid, conn, computerName: rname ?? null };
+      if (includeUsers) row.lastReportedUsers = lastReportedUsers(nodes[meshid][i]);
+      return row;
+    }));
   if (new Set(rows.map(row => row._id)).size !== rows.length) throw new Error('Duplicate device');
   return rows;
 }

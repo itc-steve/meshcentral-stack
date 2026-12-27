@@ -15,6 +15,7 @@ test('stats covers every pinned group and device, including empty groups, withou
     [a]: [node(0, 3, 'Microsoft Windows 11'), node(1, 2, 'macOS 15'), node(2, 0, 'Ubuntu 24')],
     [b]: [node(3, 0, 'private-os'), ...Array.from({ length: 100 }, (_, i) => node(i + 4, 0))],
   };
+  nodes[a][0].users = ['private-account'];
   const actions = [];
   const result = await listDevices({ nodes }, site, schema.parse({ view: 'stats' }), async action => {
     actions.push(action);
@@ -46,6 +47,49 @@ test('search filters before limiting and keeps IDs case sensitive and exact', as
     ...['stats', 'oldest_offline', 'name_mismatches'].map(view => ({ view, search: 'x' }))]) {
     assert.equal(schema.safeParse(args).success, false);
   }
+});
+
+test('account lookups use the UI user column, not device labels, domains, locked users or remote sessions', async () => {
+  const nodes = { [a]: [
+    { ...node(0, 0), users: ['DESK\\Administrator', 'OFFICE\\Alex.S'], upnusers: ['admin@example.test', 'alex.smith@example.test'] },
+    { ...node(1, 1), users: ['ALEX\\Administrator2'], upnusers: ['alex@example.test', 'administrator2@example.test'] },
+    { ...node(2, 1), name: 'Administrator', users: [], upnusers: ['alex@example.test'], lusers: ['Alex'], sessionNames: { id: 'Alex' } },
+    { ...node(3, 0), users: [{ name: 'Alex' }] }, node(4, 0),
+  ] };
+  const list = args => listDevices({ nodes }, site, schema.parse(args));
+  const [row] = await list({ search: node(0)._id });
+  assert.deepEqual(row.lastReportedUsers, [
+    { account: 'DESK\\Administrator', upn: 'admin@example.test' }, { account: 'OFFICE\\Alex.S', upn: 'alex.smith@example.test' },
+  ]);
+  for (const args of [{ userContains: ' AlEx ' }, { user: 'ADMINISTRATOR' }, { user: 'office\\alex.s' }, { user: 'ALEX.SMITH@example.test' }]) {
+    assert.deepEqual(await list(args), { total: 1, devices: [row], nextOffset: null });
+  }
+  assert.equal((await list({ user: 'Alex' })).total, 0);
+  assert.equal((await list({ user: 'administrator2' })).devices[0].lastReportedUsers[0].upn, null);
+  assert.equal((await list({ user: 'other\\Administrator' })).total, 0);
+  assert.deepEqual((await list({ search: 'Administrator' }))[0].lastReportedUsers, []);
+  for (const i of [3, 4]) assert.equal((await list({ search: node(i)._id }))[0].lastReportedUsers, null);
+  assert.doesNotMatch(JSON.stringify(await list({})), /lastReportedUsers|Alex|example\.test/);
+  for (const args of [{ user: ' ' }, { userContains: ' ' }, { user: 'x', userContains: 'x' }, { search: 'x', user: 'x' },
+    { view: 'stats', user: 'x' }, { view: 'oldest_offline', userContains: 'x' }, { offset: 1 }, { user: 'x', offset: -1 }]) {
+    assert.equal(schema.safeParse(args).success, false);
+  }
+});
+
+test('account matches page across the full approved inventory and reject partial or foreign results', async () => {
+  const nodes = { [a]: Array.from({ length: 101 }, (_, i) => ({ ...node(i, 0), users: ['PC\\Administrator'] })),
+    [b]: [{ ...node(101, 1), users: ['administrator', 'OTHER\\Administrator'] }] };
+  const list = (response, offset) => listDevices(response, site, schema.parse({ user: 'Administrator', offset }));
+  const first = await list({ nodes });
+  assert.equal(first.total, 102);
+  assert.equal(first.nextOffset, 100);
+  nodes[a].reverse();
+  const next = await list({ nodes }, first.nextOffset);
+  assert.equal(next.nextOffset, null);
+  assert.equal(next.devices.length, 2);
+  assert.equal(new Set([...first.devices, ...next.devices].map(row => row._id)).size, 102);
+  await assert.rejects(list({ nodes, totalcount: 103 }), /Partial inventory/);
+  await assert.rejects(list({ nodes: { ['mesh//' + 'x'.repeat(64)]: nodes[b] } }), /Unexpected group/);
 });
 
 test('stats fails closed on incomplete, denied, malformed or out-of-scope inventory/history', async () => {

@@ -248,6 +248,10 @@ test('loopback TLS: reader WSS, pinned Windows operator actions and cleanup prev
         if (type === 'setclip') assert.equal(msg.data, 'test');
         return ws.send(JSON.stringify({ action, type, tag, nodeid, data: 'fixture', success: true }));
       }
+      if (action === 'lastconnect' || action === 'powertimeline') {
+        assert.equal(role, 'operator');
+        return ws.send(JSON.stringify({ action, nodeid }));
+      }
       assert.ok(['nodes', 'lastconnects'].includes(action));
       ws.send(JSON.stringify({ action, tag, nodes: role === 'cleanup' ? cleanupNodes : nodes, lastconnects: {} }));
     });
@@ -288,6 +292,10 @@ test('loopback TLS: reader WSS, pinned Windows operator actions and cleanup prev
   const tools = controlTools(access, true);
   const node = nodes[groups[1]][0];
   const call = (name, args = {}) => tools.get(name).run({ nodeid: node._id, ...args }, { signal }, access);
+  node.users = ['DESK\\Alex'];
+  const status = JSON.parse((await call('mesh_device_status')).content[0].text);
+  assert.equal(status.online, false);
+  assert.deepEqual(status.lastReportedUsers, [{ account: 'DESK\\Alex', upn: null }]);
   node.conn = 1;
   for (const [mtype, id] of [[3, 4], [2, 6], [2, 2], [2, undefined]]) {
     Object.assign(node, { mtype, agent: { id } });

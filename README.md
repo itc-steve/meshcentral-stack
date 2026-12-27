@@ -6,6 +6,10 @@ Use a Model Context Protocol (MCP) client to search [MeshCentral](https://github
 
 ![The stdio client reaches MeshCentral only through the Reader. The optional interactive Pi client uses separate Operator and Cleanup services.](assets/readme/access.svg)
 
+## Find a computer by account
+
+Call `mesh_list_devices` with `{"userContains":"alex"}` to find accounts such as `alex.smith`, or `{"user":"Administrator"}` to match the exact account across domains. Both searches include offline devices. Results reflect MeshCentral’s **User** column, not a history of sign-ins. See [account matching and pagination](docs/OPERATIONS.md#find-devices-by-account).
+
 ## How many devices have been offline for 30 days?
 
 In an enrolled MCP client, call `mesh_list_devices` with `{"view":"stats"}`. A normal list stops at 100 rows. The stats view counts **every device in the approved groups** without returning device names or node IDs.

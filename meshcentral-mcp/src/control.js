@@ -7,7 +7,7 @@ import { approvals } from './approval.js';
 import { cleanup } from './cleanup.js';
 import { failure } from './errors.js';
 import { power, scopedSession, timeline } from './lab-session.js';
-import { nodeId, groupId, oldestOffline } from './devices.js';
+import { nodeId, groupId, lastReportedUsers, oldestOffline } from './devices.js';
 import { remoteCall } from './remote-client.js';
 import { configuredSite, lab, loadKey } from './profile.js';
 import { basenameOK, guestPathOK, transfer } from './transfer.js';
@@ -44,14 +44,14 @@ function tool(name, description, fields, run) {
 }
 
 const time = value => Number.isFinite(value) ? new Date(value).toISOString() : null;
-tool('mesh_device_status', 'Get connectivity, Windows service type (windowsService), OS, agent, power and up to 50 MeshCentral power transitions.', {},
+tool('mesh_device_status', 'Get connectivity, Windows service type (windowsService), OS, agent, lastReportedUsers (UI User column, not login history), power and up to 50 MeshCentral power transitions.', {},
   async ({ node, nodeid, send, receive }) => {
     send({ action: 'lastconnect', nodeid });
     const last = await receive(m => m.action === 'lastconnect' && m.nodeid === nodeid);
     send({ action: 'powertimeline', nodeid });
     const history = await receive(m => m.action === 'powertimeline' && m.nodeid === nodeid);
     return { name: node.name, online: Boolean(node.conn & 1), windowsService: windowsService(node), os: node.osdesc, agentVersion: node.agent?.ver,
-      agentConnectedAt: node.conn & 1 ? time(node.agct) : null, lastConnect: time(last.time),
+      lastReportedUsers: lastReportedUsers(node), agentConnectedAt: node.conn & 1 ? time(node.agct) : null, lastConnect: time(last.time),
       power: power(node.pwr), history: timeline(history.timeline) };
   });
 
