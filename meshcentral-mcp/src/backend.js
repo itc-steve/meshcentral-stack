@@ -6,6 +6,7 @@ import { cleanup } from './cleanup.js';
 import { controlTools } from './control.js';
 import { inventory } from './inventory.js';
 import { configuredSite, loadKey, scopeId } from './profile.js';
+import { toolTimeouts } from './remote-client.js';
 
 const maxBody = 32768;
 const methods = new Set(['initialize', 'notifications/initialized', 'ping', 'tools/list', 'tools/call']);
@@ -105,6 +106,7 @@ export function backend(role, dir = new URL('file:///run/secrets/'), log = row =
           if (Date.now() >= lastThrottle + 1000) { audit(name, status === 429 ? 'throttled' : 'rejected'); lastThrottle = Date.now(); }
           return reject(status, wait);
         }
+        res.setTimeout(toolTimeouts(name).http);
         if (target) { lock = target; active.add(lock); }
       }
       if (disconnected.signal.aborted) return;
@@ -134,7 +136,7 @@ export function backend(role, dir = new URL('file:///run/secrets/'), log = row =
     }
   });
   server.maxConnections = 48;
-  server.setTimeout(35000, socket => socket.destroy());
+  server.setTimeout(toolTimeouts().http, socket => socket.destroy());
   return server;
 }
 

@@ -51,6 +51,8 @@ Commands, screenshots and deletion stage a request. Use only the returned top-le
 3. `mesh_run_command` and `mesh_screenshot` each require their own approval. A screenshot is a single frame with no mouse or keyboard input. Remote capture requires a trusted local `sglang` provider and offline sandboxed Chromium. A provider name alone is not proof of local routing.
 4. `mesh_get_clipboard`, `mesh_set_clipboard`, `mesh_file_list` and `mesh_file_read` run immediately. Replacing clipboard text destroys the previous contents. Remote mode does not offer file upload or download. Keep screen images, clipboard contents, file previews and commands out of shared histories and hosted models.
 
+After approval, `mesh_run_command` allows 120 seconds for the operator session, including login and the command reply. Status stays at 20 seconds; inventory stays at 15 seconds per MeshCentral request. Only commands get longer HTTP (135 seconds) and MCP client (140 seconds) limits. Update both the operator image and the interactive client. A timeout does not stop a running command.
+
 ### Retire an offline record
 
 Display `oldest_offline` rows first. Ask the operator to select exact records. Unknown last contact is not proof a device is retired. Use only the selected `reviewIds` in `mesh_delete_devices`, one batch of 1–10 per decision. A stale selection requires fresh inventory.

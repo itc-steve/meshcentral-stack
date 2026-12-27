@@ -8,7 +8,7 @@ import { cleanup } from './cleanup.js';
 import { failure } from './errors.js';
 import { power, scopedSession, timeline } from './lab-session.js';
 import { nodeId, groupId, lastReportedUsers, oldestOffline } from './devices.js';
-import { remoteCall } from './remote-client.js';
+import { remoteCall, toolTimeouts } from './remote-client.js';
 import { configuredSite, lab, loadKey } from './profile.js';
 import { basenameOK, guestPathOK, transfer } from './transfer.js';
 
@@ -21,8 +21,9 @@ function tool(name, description, fields, run) {
   actions.set(name, { description, inputSchema, run: async (args, { signal }, { site, operatorKey, relayTiles }) => {
     let started = false;
     try {
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
-      const result = await scopedSession(deadline, operatorKey(), session => {
+      const { control } = toolTimeouts(name);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(control)]);
+      const result = await scopedSession(deadline, operatorKey(control + 5000), session => {
         if (name !== 'mesh_device_status') {
           if (!(session.node.conn & 1)) throw new Error('Offline');
           if (site.targets && !windowsService(session.node)) throw new Error('Unsupported Windows agent');
@@ -168,7 +169,7 @@ export function registerControl(pi, site, viaBackend = false, roleSites = {}) {
   async function dispatch(request, signal) {
     try {
       signal?.throwIfAborted();
-      const { content, isError } = await client.callTool(request, undefined, { signal });
+      const { content, isError } = await client.callTool(request, undefined, { signal, timeout: toolTimeouts(request.name).sdk });
       signal?.throwIfAborted();
       return { content, isError: isError === true };
     } catch (error) {

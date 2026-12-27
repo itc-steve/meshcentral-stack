@@ -8,6 +8,7 @@ import { basenameOK, guestPathOK, summary } from '../src/transfer.js';
 import { frame } from '../src/screenshot.js';
 import { approvals } from '../src/approval.js';
 import { cleanup } from '../src/cleanup.js';
+import { toolTimeouts } from '../src/remote-client.js';
 
 test('reject broad rights, wrong identities and extra links', () => {
   const user = { _id: 'user//mcp-operator', siteadmin: 192, links: { one: { rights: 131080 } } };
@@ -18,6 +19,15 @@ test('reject broad rights, wrong identities and extra links', () => {
   for (const change of [{ _id: 'user//local-admin' }, { siteadmin: 0xffffffff },
     { links: { one: { rights: 0xffffffff } } }, { links: { ...user.links, two: { rights: 0 } } }]) {
     assert.throws(() => checkOperator({ ...user, ...change }, ['one']));
+  }
+});
+
+test('only commands get a longer operator session and room to return the result', () => {
+  const { control, http, sdk } = toolTimeouts('mesh_run_command');
+  assert.equal(control, 120000);
+  assert.ok(control < http && http < sdk);
+  for (const name of ['mesh_device_status', 'mesh_screenshot', 'mesh_list_devices', 'mesh_delete_devices']) {
+    assert.deepEqual(toolTimeouts(name), { control: 20000, http: 35000 });
   }
 });
 
@@ -163,6 +173,7 @@ test('commands and screenshots stage; other non-approval tools dispatch with the
   const sent = [];
   t.mock.method(Client.prototype, 'callTool', async (request, _schema, options) => {
     assert.equal(options.signal, signal);
+    assert.equal(options.timeout, undefined);
     sent.push(request);
     return { content: [{ type: 'text', text: 'fixture' }] };
   });
@@ -244,7 +255,11 @@ test('fleet approval checks the live target, separates captures from commands an
 test('configured commands require an exact target, show server and pins, and bind the approved ID', async t => {
   const { pi, ctx, hooks, tools } = fixture();
   const sent = [];
-  t.mock.method(Client.prototype, 'callTool', async request => { sent.push(request); return { content: [] }; });
+  t.mock.method(Client.prototype, 'callTool', async (request, _schema, options) => {
+    assert.equal(options.timeout, toolTimeouts('mesh_run_command').sdk);
+    sent.push(request);
+    return { content: [] };
+  });
   const targets = ['a', 'b'].map(ch => ({ nodeid: 'node//' + ch.repeat(64), meshid: 'mesh//' + ch.repeat(64), name: 'Desk' }));
   const [a, b] = targets;
   const site = { origin: 'https://test.invalid', dir: new URL('./missing/', import.meta.url), groups: targets.map(t => t.meshid), targets, cleanupGroups: [] };

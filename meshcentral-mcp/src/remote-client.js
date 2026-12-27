@@ -6,6 +6,13 @@ import { z } from 'zod';
 import { clientIdentity, privateFile, scopeId } from './profile.js';
 import { failure } from './errors.js';
 
+// Allow HTTP setup and both MCP clients time to return the operator's result, including a timeout.
+export function toolTimeouts(name) {
+  return name === 'mesh_run_command'
+    ? { control: 120000, http: 135000, sdk: 140000 }
+    : { control: 20000, http: 35000 };
+}
+
 // Node fetch has no client certificate option. Scope this TLS context to one stateless MCP endpoint.
 export function mcpFetch(endpoint, secureContext, deadline, maxBytes = 1024 * 1024) {
   return async (url, { method, headers, body, signal }) => {
@@ -44,7 +51,8 @@ export function remoteCall(site, role) {
   const { secureContext } = clientIdentity(site.dir);
   return async (name, args, signal) => {
     const client = new Client({ name: 'pi-meshcentral', version: '1.0.0' });
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(35000)].filter(Boolean));
+    const { http, sdk } = toolTimeouts(name);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(http)].filter(Boolean));
     try {
       deadline.throwIfAborted();
       const transport = new StreamableHTTPClientTransport(endpoint, {
@@ -53,7 +61,7 @@ export function remoteCall(site, role) {
       });
       await client.connect(transport);
       deadline.throwIfAborted();
-      return await client.callTool({ name, arguments: args }, undefined, { signal: deadline });
+      return await client.callTool({ name, arguments: args }, undefined, { signal: deadline, timeout: sdk });
     } catch (error) {
       const message = new Map([[401, 'Check the role key and its workstation certificate binding.'], [403, 'Check role, policy pins and proxy.'],
         [409, 'Duplicate or stale write. Check actual state and clock synchronization.'],

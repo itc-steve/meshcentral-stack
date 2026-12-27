@@ -76,9 +76,9 @@ export function loadKey(site, file) {
   const valid = typeof tokenUser === 'string' && tokenUser.startsWith('~t:') && tokenUser.length > 3 &&
     typeof tokenPass === 'string' && tokenPass.length > 0 && Number.isSafeInteger(expire) && expire >= 0 &&
     (site.groups ? origin === site.origin && Object.keys(key).length === 4 : origin === undefined);
-  return () => {
+  return (minValidity = 25000) => {
     if (!valid) throw new Error('Invalid login token');
-    if (expire !== 0 && expire <= Date.now() + 25000) throw new Error('Expired login token');
+    if (expire !== 0 && expire <= Date.now() + minValidity) throw new Error('Expired login token');
     return key;
   };
 }

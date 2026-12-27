@@ -33,6 +33,8 @@ test('missing, malformed, insecure and expired token files fail locally with dis
   save(Date.now() + 60000);
   const active = load();
   assert.equal(active().tokenUser, '~t:fixture');
+  assert.throws(() => active(125000), /Expired login token/);
+  assert.equal(permanent(125000).expire, 0);
   t.mock.timers.tick(61000);
   assert.throws(active, /Expired login token/);
   assert.equal(permanent().expire, 0);
