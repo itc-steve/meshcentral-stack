@@ -7,6 +7,7 @@ import { checkOperator, operatorNode, timeline } from '../src/lab-session.js';
 import { basenameOK, guestPathOK, summary } from '../src/transfer.js';
 import { frame } from '../src/screenshot.js';
 import { approvals } from '../src/approval.js';
+import { piProfile } from '../src/profile.js';
 import { cleanup } from '../src/cleanup.js';
 import { toolTimeouts } from '../src/remote-client.js';
 
@@ -63,10 +64,17 @@ test('view-only decoder handles fragmented jumbo tiles and rejects unbounded scr
 function fixture() {
   const hooks = {}, tools = [];
   const pi = {
-    on: (name, handler) => (hooks[name] ??= []).push(handler), registerTool: tool => tools.push(tool),
+    on: (name, handler) => (hooks[name] ??= []).push(handler),
+    registerTool: tool => tools.push({ ...tool, execute(id, ...args) {
+      ctx.sessionManager.getLeafEntry = () => leaf(id, tool.name);
+      return tool.execute(id, ...args);
+    } }),
+    getActiveTools: () => ['ask_user'],
     getAllTools: () => [{ name: 'ask_user', sourceInfo: { path: homedir() + '/.pi/agent/extensions/meshcentral-approval.ts' } }],
   };
-  const ctx = { mode: 'tui', hasUI: true, model: { provider: 'local', id: 'test' }, sessionManager: { getSessionId: () => 'test' } };
+  const leaf = (id, name) => ({ message: { role: 'assistant', content: [{ type: 'toolCall', id, name }] } });
+  const sessionManager = { getSessionId: () => 'test', getLeafEntry: () => leaf('id', 'mesh_run_command') };
+  const ctx = { mode: 'tui', hasUI: true, model: { provider: 'local', id: 'test' }, sessionManager };
   return { pi, ctx, hooks, tools };
 }
 
@@ -102,6 +110,24 @@ test('real in-process MCP: only interactive Pi gets the strict operator tools', 
     const denied = await cmd.execute('id', { shell: 'cmd', command: 'ver' }, undefined, undefined, ctx);
     assert.ok(denied.isError);
   }
+});
+
+test('Ovis approval requires the pinned user package, not a lookalike ask_user', () => {
+  const { pi, ctx, hooks } = fixture();
+  const source = { path: homedir() + '/.pi/agent/git/github.com/itc-steve/pi-herdr-jev/index.ts',
+    source: 'git:github.com/itc-steve/pi-herdr-jev@v0.0.6', scope: 'user', origin: 'package' };
+  const { begin, prepare } = approvals(pi, () => assert.fail('no answer'), { dir: piProfile() });
+  const stage = request => prepare(request, ctx, begin(ctx, 'id'));
+  const request = { name: 'mesh_run_command', arguments: { shell: 'cmd', command: 'ver' } };
+  assert.ok(stage(request).isError, 'the manual provider cannot approve the Git profile');
+  for (const change of [{ scope: 'project' }, { source: 'local' }, { origin: 'top-level' }, { path: '/tmp/index.ts' }]) {
+    pi.getAllTools = () => [{ name: 'ask_user', sourceInfo: { ...source, ...change } }];
+    assert.ok(stage(request).isError);
+  }
+  pi.getAllTools = () => [{ name: 'ask_user', sourceInfo: source }];
+  const input = JSON.parse(stage(request).content[0].text.match(/\{"questions":.*\}/)[0]);
+  hooks.tool_call[0]({ toolCallId: 'one', toolName: 'ask_user', input }, ctx);
+  assert.equal(input.questions[0][Symbol.for('pi-herdr-jev.commandApproval')], true);
 });
 
 test('configured cleanup corrects only the missing reader-prefixed name without dispatch', async t => {
@@ -306,11 +332,11 @@ test('only the bound top-level question and one exact human choice can dispatch'
     'input', 'cmd', 'powershell']) {
     const { pi, ctx, hooks } = fixture();
     const sent = [];
-    const prepare = approvals(pi, async request => { sent.push(request); return { content: [] }; });
+    const { begin, prepare } = approvals(pi, async request => { sent.push(request); return { content: [] }; });
     const shell = mode === 'powershell' ? 'powershell' : 'cmd';
     const command = 'echo "C:\\Program Files"\r\n\techo done';
     const request = { name: 'mesh_run_command', arguments: { command, shell } };
-    const result = prepare(request, ctx);
+    const result = prepare(request, ctx, begin(ctx, 'id'));
     request.arguments.command = 'changed';
     const input = JSON.parse(result.content[0].text.match(/\{"questions":.*\}/)[0]);
     const ticket = structuredClone(input);

@@ -23,7 +23,7 @@ test('Pi discovery reports only active MeshCentral tools and preserves unrelated
     assert.equal(search({ ...event, ...change }), undefined);
   }
   active.push('mesh_delete_devices', 'mesh_device_status', 'mesh_run_command', 'mesh_screenshot');
-  assert.doesNotMatch(search(event).content[0].text, /delete_devices|mesh_run_command|mesh_screenshot/);
+  assert.match(search(event).content[0].text, /mesh_run_command, mesh_screenshot.*interactive approval.*mesh_delete_devices.*only if given a ticket/);
   active.push('ask_user');
   const original = { type: 'text', text: 'Loaded another tool.' };
   const result = search({ ...event, input: { query: 'mcp__meshcentral__' }, content: [original], structuredContent: { ok: true } });
@@ -48,7 +48,7 @@ test('stdio exposes only the three local inventory operations', async t => {
   t.after(() => client.close());
   await client.connect(new StdioClientTransport({
     command: '/bin/sh', args: win11 ? [launcher, '--win11'] : [launcher],
-    env: { MESH_SERVER_URL: 'https://invalid.invalid/', MESH_INSECURE_TLS: 'true' },
+    env: { PATH: '/nonexistent', NODE_OPTIONS: '--invalid-option', MESH_SERVER_URL: 'https://invalid.invalid/', MESH_INSECURE_TLS: 'true' },
   }));
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name).sort(), names);

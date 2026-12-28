@@ -18,12 +18,12 @@ export default function meshcentralDiscovery(pi) {
     const readers = inventory.filter(name => active.includes(name));
     if (!readers.length) return;
     let text = `MeshCentral inventory already active in Pi: ${readers.join(', ')}. Use these tools with trusted local handling, never shell or raw stdio.`;
-    const controls = operator.filter(name => active.includes(name) && (!['mesh_run_command', 'mesh_screenshot'].includes(name) || active.includes('ask_user')));
+    const controls = operator.filter(name => active.includes(name));
     if (controls.length) {
-      text += ` Separate top-level operator tools (no MCP prefix): ${controls.join(', ')}. Use one authorized nodeid, plus meshid and label from the same inventory row when required. Commands and screenshots require ask_user alone next.`;
+      text += ` Separate top-level operator tools (no MCP prefix): ${controls.join(', ')}. Use one authorized nodeid, plus meshid and label from the same inventory row when required. Call commands and screenshots alone for interactive approval. Only follow with ask_user alone if given a ticket.`;
     }
-    if (active.includes('mesh_delete_devices') && active.includes('ask_user')) {
-      text += ' For reviewed offline removal only, use the separate top-level mesh_delete_devices (no MCP prefix), then ask_user alone for approval.';
+    if (active.includes('mesh_delete_devices')) {
+      text += ' For reviewed offline removal only, use the separate top-level mesh_delete_devices (no MCP prefix), then ask_user alone only if given a ticket.';
     }
     const empty = event.content.length === 1 && event.content[0].text === 'No matching tools found.';
     const hint = { type: 'text', text: empty ? text : text + '\n' };

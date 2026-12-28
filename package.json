@@ -1,0 +1,9 @@
+{
+  "name": "meshcentral-stack",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "extensions": ["./extensions/meshcentral.js"]
+  }
+}

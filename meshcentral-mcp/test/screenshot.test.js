@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync } from 'node:fs';
+import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { deflateSync, crc32 } from 'node:zlib';
 import { controlTools } from '../src/control.js';
-import { captureTiles, collectFrame, decodeTiles, frame, imageSize, screenshot } from '../src/screenshot.js';
+import { captureTiles, collectFrame, decodeTiles, frame, hasDecoder, imageSize, screenshot } from '../src/screenshot.js';
 
 // Synthetic fixtures only: no device, no network, no real screen data.
-const haveChromium = existsSync('/usr/lib/chromium/chromium');
-const chromiumTest = { skip: haveChromium ? false : 'sandboxed Chromium unavailable' };
+const chromiumTest = { skip: hasDecoder() ? false : 'sandboxed Chromium unavailable' };
 
 const sizeMsg = (width, height) => {
   const b = Buffer.alloc(8);
@@ -169,7 +168,16 @@ test('captureTiles drives the view-only protocol 2 relay and surfaces disconnect
   await assert.rejects(captureTiles(deadSession()), /ECONNREFUSED|Disconnected|Relay refused/);
 });
 
-test('screenshot delegates to the capture/decode split and rejects when the relay cannot open', async () => {
+test('missing local decoder prevents even requesting remote pixels', async t => {
+  t.mock.method(fs, 'accessSync', () => { throw new Error('missing'); });
+  const screen = controlTools({ site: {}, operatorRPC: () => assert.fail('requested pixels') }, true).get('mesh_screenshot');
+  const reply = await screen.run({}, { signal: new AbortController().signal });
+  assert.ok(reply.isError);
+  assert.match(reply.content[0].text, /No capture requested/);
+  await assert.rejects(screenshot(deadSession()), /Missing screenshot decoder/);
+});
+
+test('screenshot delegates to the capture/decode split and rejects when the relay cannot open', chromiumTest, async () => {
   await assert.rejects(screenshot(deadSession()), /ECONNREFUSED|Disconnected|Relay refused/);
 });
 

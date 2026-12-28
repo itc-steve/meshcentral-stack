@@ -1,9 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { piProfile } from './profile.js';
+import { nativeReview } from './native-review.js';
 
-// Only a separately installed, trusted approval provider may supply the decision.
 const askSource = join(homedir(), '.pi/agent/extensions/meshcentral-approval.ts');
+const herdSource = join(homedir(), '.pi/agent/git/github.com/itc-steve/pi-herdr-jev/index.ts');
+function route(pi, site) {
+  const asks = pi.getAllTools().filter(t => t.name === 'ask_user');
+  if (!asks.length) return 'native';
+  if (asks.length !== 1 || !pi.getActiveTools().includes('ask_user')) return;
+  const source = asks[0].sourceInfo;
+  if (source?.path === askSource && site?.dir?.href !== piProfile().href) return askSource;
+  if (source?.path === herdSource && source.scope === 'user' && source.origin === 'package' &&
+      source.source === 'git:github.com/itc-steve/pi-herdr-jev@v0.0.6') return herdSource;
+}
+
+function live(p, ctx) {
+  const message = ctx.sessionManager.getLeafEntry()?.message;
+  const calls = message?.role === 'assistant' && message.content.filter(part => part.type === 'toolCall');
+  return p.id && calls?.length === 1 && calls[0].id === p.id && calls[0].name === p.request.name;
+}
 const text = value => ({ content: [{ type: 'text', text: value }], details: undefined });
 const denied = () => ({ ...text('Not approved. No command or deletion sent. No screenshot taken.'), isError: true });
 const recipient = ctx => `${ctx.model?.provider}/${ctx.model?.id}`;
@@ -12,34 +29,44 @@ const visible = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g,
 
 // Bind only top-level ask_user calls on the live branch, not nested ctx.executeTool calls.
 export function approvals(pi, execute, site) {
-  let pending;
+  let pending, generation = 0;
+  function begin(ctx, id, signal) {
+    return { id, signal, generation, route: route(pi, site), model: recipient(ctx), provider: ctx.model?.provider,
+      session: ctx.sessionManager.getSessionId() };
+  }
   const clear = () => {
+    generation++;
     pending?.cancel.abort();
     pending = undefined;
   };
   for (const event of ['agent_settled', 'session_shutdown', 'session_tree', 'model_select', 'input']) pi.on(event, clear);
 
   function valid(p, ctx) {
-    return ctx.mode === 'tui' && ctx.hasUI && ctx.model?.id && !ctx.signal?.aborted &&
+    return p.generation === generation && ctx.mode === 'tui' && ctx.hasUI && ctx.model?.id && !ctx.signal?.aborted &&
       !p.cancel.signal.aborted && p.model === recipient(ctx) && p.session === ctx.sessionManager.getSessionId() &&
-      pi.getAllTools().find(t => t.name === 'ask_user')?.sourceInfo?.path === askSource;
+      p.provider === ctx.model.provider && p.route && p.route === route(pi, site);
   }
 
   pi.on('tool_call', (event, ctx) => {
     const p = pending;
+    if (event.parentToolCallId && ['mesh_run_command', 'mesh_screenshot', 'mesh_delete_devices'].includes(event.toolName)) {
+      clear();
+      return { block: true, reason: 'Use a top-level MeshCentral call.' };
+    }
     const ticket = event.toolName === 'ask_user' && event.input.questions?.[0]?.header;
     if (!/^MeshCentral [0-9a-f-]{36}$/.test(ticket)) {
-      if (p) clear();
+      clear();
       return;
     }
-    if (!p || ticket !== p.ticket || event.parentToolCallId || p.call || p.consumed || !valid(p, ctx)) {
+    if (!p || p.route === 'native' || ticket !== p.ticket || event.parentToolCallId || p.call || p.consumed || !valid(p, ctx)) {
       clear();
       return { block: true, reason: 'Invalid or cancelled Windows approval.' };
     }
     p.call = event.toolCallId;
     // Replace all model-authored wording. Never accept an instruction, answer or target from the form.
     // UI hint only, not an authorization flag. Model JSON cannot supply a symbol.
-    event.input.questions = [{ ...structuredClone(p.question), [Symbol.for('meshcentral.commandApproval')]: true }];
+    event.input.questions = [{ ...structuredClone(p.question), [Symbol.for('meshcentral.commandApproval')]: true,
+      [Symbol.for('pi-herdr-jev.commandApproval')]: true }];
   });
 
   pi.on('tool_result', async (event, ctx) => {
@@ -70,11 +97,19 @@ export function approvals(pi, execute, site) {
     } finally { if (pending === p) clear(); }
   });
 
-  return (request, ctx, targets) => {
+  async function native(p, ctx) {
+    const signal = AbortSignal.any([p.cancel.signal, p.signal, ctx.signal].filter(Boolean));
+    try {
+      if (await nativeReview(ctx.ui, p.question, signal) !== true || signal.aborted || pending !== p || !valid(p, ctx) || !live(p, ctx)) return denied();
+      return await execute(p.request, signal);
+    } finally { if (pending === p) clear(); }
+  }
+
+  function prepare(request, ctx, binding, targets) {
     if (pending) return { ...text('Resolve the outstanding approval first.'), isError: true };
-    const p = { cancel: new AbortController(), model: recipient(ctx), session: ctx.sessionManager.getSessionId(),
-      ticket: `MeshCentral ${randomUUID()}`, request: structuredClone(request) };
-    if (!valid(p, ctx)) return denied();
+    const p = { ...binding, cancel: new AbortController(), ticket: `MeshCentral ${randomUUID()}`, request: structuredClone(request) };
+    if (!p.route) return { ...text('Approval blocked. Check for an inactive or untrusted ask_user provider. No action sent.'), isError: true };
+    if (p.signal?.aborted || !valid(p, ctx) || !live(p, ctx)) return denied();
     const args = p.request.arguments;
     let header, prompt, warning;
     if (p.request.name === 'mesh_delete_devices') {
@@ -100,7 +135,8 @@ export function approvals(pi, execute, site) {
         header = `${shell} · ${target ? 'MeshCentral' : 'Win11-Lab'} · SYSTEM:`;
         prompt = (scope ? scope + 'Command:\n' : '') + args.command.replace(/\r\n?/g, '\n').replaceAll('\t', '⇥   ');
         // Distinguish literal whitespace markers and line endings even on a collapsed approval card.
-        if (/[\r\n\t⇥↵]/u.test(args.command)) prompt += `\nExact command (JSON): ${visible(args.command)}`;
+        if (p.route === 'native') prompt = `${scope}Exact command (JSON): ${visible(args.command)}`;
+        else if (/[\r\n\t⇥↵]/u.test(args.command)) prompt += `\nExact command (JSON): ${visible(args.command)}`;
         warning = 'MeshAgent service (expected SYSTEM): full machine access. Command logged.';
       }
     } else return denied();
@@ -109,7 +145,9 @@ export function approvals(pi, execute, site) {
     p.question = { header, tab: 'MeshCentral', prompt, allowSkip: false,
       options: [{ label: 'Deny', description: 'Do not run.' }, { label: 'Approve once', description }] };
     pending = p;
+    if (p.route === 'native') return native(p, ctx);
     const form = { questions: [{ header: p.ticket, tab: 'MeshCentral', allowSkip: false, options: [{ label: 'Cancel' }, { label: 'Dismiss' }] }] };
     return text(`Pending only. Call ask_user now as the only top-level tool call in your next response with exactly ${JSON.stringify(form)}. Pi will show the exact operation and return its result. Do not repeat the original request.`);
-  };
+  }
+  return { begin, prepare };
 }

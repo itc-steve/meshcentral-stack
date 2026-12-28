@@ -1,0 +1,30 @@
+{
+	admin off
+	servers {
+		strict_sni_host on
+		protocols h1 h2
+	}
+}
+
+{$MCP_HOST} {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file {
+				pem_file /etc/caddy/client-ca.pem
+			}
+		}
+	}
+	route {
+		request_body {
+			max_size 32768
+		}
+		@other not method POST
+		respond @other 405
+		request_header X-MCP-Cert {http.request.tls.client.fingerprint}
+		reverse_proxy /mcp/reader reader:8080
+		reverse_proxy /mcp/operator operator:8080
+		reverse_proxy /mcp/cleanup cleanup:8080
+		respond 404
+	}
+}

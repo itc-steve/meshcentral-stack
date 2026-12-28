@@ -1,5 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { createSecureContext } from 'node:tls';
+import { homedir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { groupId, nodeId } from './devices.js';
@@ -39,6 +41,9 @@ const profile = z.strictObject({
   operatorGroups: groups.min(1).optional(),
   targets: z.array(z.strictObject({ nodeid: nodeId, meshid: groupId, name: z.string().min(1).max(256) })).default([]),
 });
+
+// Keep credentials outside Pi's replaceable Git checkout.
+export const piProfile = () => pathToFileURL(`${homedir()}/.pi/agent/meshcentral/`);
 
 export function configuredSite(dir = new URL('../../.local/meshcentral-mcp/', import.meta.url)) {
   try {

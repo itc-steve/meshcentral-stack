@@ -1,0 +1,58 @@
+# Dedicated gateway for an existing HTTPS MeshCentral site. No database or agent ports.
+name: meshcentral-gateway
+x-role: &role
+  image: meshcentral-mcp:local
+  pull_policy: never
+  user: "${MCP_UID:?}:${MCP_GID:?}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  stop_grace_period: 120s
+  logging:
+    options: {max-size: 5m, max-file: "3"}
+
+services:
+  reader:
+    <<: *role
+    command: [reader]
+    networks: [reader]
+    volumes:
+      - {type: bind, source: ./reader, target: /run/secrets, read_only: true, bind: {create_host_path: false}}
+  operator:
+    <<: *role
+    command: [operator]
+    networks: [operator]
+    volumes:
+      - {type: bind, source: ./operator, target: /run/secrets, read_only: true, bind: {create_host_path: false}}
+  cleanup:
+    <<: *role
+    command: [cleanup]
+    networks: [cleanup]
+    volumes:
+      - {type: bind, source: ./cleanup, target: /run/secrets, read_only: true, bind: {create_host_path: false}}
+  caddy:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    environment:
+      MCP_HOST: "${MCP_HOST:?}"
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./client-ca.pem:/etc/caddy/client-ca.pem:ro
+      - certificates:/data
+    networks:
+      reader: {ipv4_address: 172.29.248.2}
+      operator: {ipv4_address: 172.29.248.10}
+      cleanup: {ipv4_address: 172.29.248.18}
+
+# Each role needs outbound HTTPS to the existing site. Only Caddy publishes ports.
+networks:
+  reader:
+    ipam: {config: [{subnet: 172.29.248.0/29}]}
+  operator:
+    ipam: {config: [{subnet: 172.29.248.8/29}]}
+  cleanup:
+    ipam: {config: [{subnet: 172.29.248.16/29}]}
+volumes:
+  certificates:

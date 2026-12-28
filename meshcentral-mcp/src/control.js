@@ -109,10 +109,11 @@ tool('mesh_screenshot', 'Capture one view-only desktop image. Sensitive pixels w
 
 // Only the workstation decodes desktop pixels. Never pass relay data through as a model result.
 async function remoteScreen(rpc, args, { signal }) {
+  const { decodeTiles, hasDecoder } = await import('./screenshot.js');
+  if (!hasDecoder()) return { isError: true, content: [{ type: 'text', text: 'No capture requested. Check the local Chrome/Chromium installation.' }] };
   const reply = await rpc('mesh_screenshot', args, signal);
   if (reply.isError) return reply;
   try {
-    const { decodeTiles } = await import('./screenshot.js');
     return image(await decodeTiles(JSON.parse(reply.content[0].text), AbortSignal.any([signal, AbortSignal.timeout(15000)])));
   } catch (error) { return failure('Screenshot decode', error, true); }
 }
@@ -176,7 +177,7 @@ export function registerControl(pi, site, viaBackend = false, roleSites = {}) {
       return failure(request.name, error, true);
     }
   }
-  const prepare = approvals(pi, dispatch, site);
+  const { begin, prepare } = approvals(pi, dispatch, site);
   pi.on('session_shutdown', () => client.close());
   pi.on('session_start', async (_, ctx) => {
     if (ctx.mode !== 'tui' || !ctx.hasUI) return;
@@ -199,7 +200,7 @@ export function registerControl(pi, site, viaBackend = false, roleSites = {}) {
       const deletion = name === 'mesh_delete_devices';
       const scope = site.groups ? 'Configured MeshCentral' : deletion ? 'Local MeshCentral lab' : 'Win11-Lab';
       const approval = deletion || name === 'mesh_run_command' || name === 'mesh_screenshot';
-      const policy = approval ? 'Requires approval; follow with the provided ask_user call.' : 'Runs immediately without approval.';
+      const policy = approval ? 'Requires interactive approval. Call alone. Only if a ticket is returned, call the supplied ask_user alone next.' : 'Runs immediately without approval.';
       const reader = site.groups ? 'mcp__meshcentral__' : 'mcp__meshcentral_local__';
       const route = `Call ${name} as a top-level Pi tool, without an MCP prefix or codemode.`;
       pi.registerTool({
@@ -212,13 +213,13 @@ export function registerControl(pi, site, viaBackend = false, roleSites = {}) {
         },
         ...(site.targets && !deletion && approval && {
           promptSnippet: `Stage ${name} on one authorized Windows MeshAgent for interactive approval`,
-          promptGuidelines: [`Check mesh_device_status first. Call ${name} without an MCP prefix, then the returned ask_user alone. Never retry an uncertain action.`],
+          promptGuidelines: [`Check mesh_device_status first. Call ${name} alone without an MCP prefix. Only follow with ask_user if a ticket is returned. Never retry an uncertain action.`],
         }),
         ...(deletion && {
           promptSnippet: 'Stage removal of 1–10 reviewed offline MeshCentral records for interactive approval',
-          promptGuidelines: [`For MeshCentral cleanup, review ${reader}mesh_list_devices (view: oldest_offline) with the user first. ${route} Use only selected reviewIds. Call the returned ask_user alone next; finish each batch before staging another.`],
+          promptGuidelines: [`For MeshCentral cleanup, review ${reader}mesh_list_devices (view: oldest_offline) with the user first. ${route} Use only selected reviewIds. Only if given a ticket, call the returned ask_user alone next; finish each batch before staging another.`],
         }),
-        async execute(_id, args, signal, _update, context) {
+        async execute(id, args, signal, _update, context) {
           signal?.throwIfAborted();
           if (context.mode !== 'tui' || !context.hasUI || !context.model?.id) throw new Error('Interactive Pi required');
           if (viaBackend && name === 'mesh_screenshot' && context.model.provider !== 'sglang') {
@@ -227,6 +228,7 @@ export function registerControl(pi, site, viaBackend = false, roleSites = {}) {
           const parsed = tools.get(name).inputSchema.safeParse(args);
           if (!parsed.success) throw new Error('Invalid MeshCentral request');
           const request = { name, arguments: parsed.data };
+          const binding = approval && begin(context, id, signal);
           if (site.operatorGroups && approval && !deletion) {
             const { nodeid, meshid, label } = parsed.data;
             const status = await dispatch({ name: 'mesh_device_status', arguments: { nodeid, meshid, label } }, signal ?? context.signal);
@@ -238,7 +240,7 @@ export function registerControl(pi, site, viaBackend = false, roleSites = {}) {
           }
           const preview = viaBackend ? remotePreview : cleanup.preview;
           const targets = deletion ? await preview(parsed.data, signal ?? context.signal, access) : undefined;
-          if (approval) return prepare(request, context, targets);
+          if (approval) return prepare(request, context, binding, targets);
           return { ...await dispatch(request, signal ?? context.signal), details: undefined };
         },
       });

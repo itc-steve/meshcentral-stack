@@ -1,8 +1,14 @@
-# Deployment reference
+# Manual deployment reference
 
 [Overview](../README.md) · [Operations](OPERATIONS.md)
 
-The reference targets stock MeshCentral 1.3.3 on its default domain at the HTTPS root, authenticated MongoDB 7.x and a Linux workstation. Validate your exact images and networking in isolation. This is not an upgrade procedure.
+**Already running MeshCentral?** Use the [step-by-step setup](SETUP.md) for a dedicated gateway and the Pi Git package. This page covers a different layout: your own proxy, manual enrollment, or a smaller role set. Do not combine the two Pi installations.
+
+The full setup connects a Linux or macOS (untested) workstation to three Linux MCP services: Reader, Operator, and Cleanup. It targets stock MeshCentral 1.3.3 on its default domain at the HTTPS root with authenticated MongoDB 7.x. If the services already exist, start at [workstation enrollment](#4-enroll-the-workstation). For a smaller installation, [choose fewer roles](#choose-fewer-roles) before provisioning.
+
+![Reader connects over stdio on the workstation. The interactive Pi extension connects to Operator and Cleanup. All three services reach MeshCentral.](../assets/readme/access.svg)
+
+The full-stack template expects your own proxy. The [dedicated gateway](../deploy/compose.mcp.yaml) includes a [Caddy configuration](../deploy/Caddyfile) instead. The repository does not include agent installers, migration scripts, or backups. Validate your images and networking in isolation. A clone cannot restore server identity or device trust.
 
 ## 1. Keep deployment state separate
 
@@ -24,11 +30,17 @@ Build the backend from `meshcentral-mcp/` using its [Dockerfile](../meshcentral-
 - `MONGO_UID`, `MONGO_GID`, `MESH_UID`, `MESH_GID`, `MCP_UID`, `MCP_GID`: numeric service identities matching the files they must access.
 - `MESH_EDGE_NETWORK`: pre-existing network between MeshCentral and the external proxy.
 
-Run `docker compose --profile reader config --quiet` in the deployment directory to validate interpolation. This does not test image availability, database authentication or the proxy. The optional Compose profiles are `reader`, `operator` and `cleanup`. Enable only approved roles.
+The template uses three Compose profiles. Select all three explicitly in the private deployment directory. This check validates interpolation without starting anything or printing the expanded configuration:
+
+```sh
+docker compose --profile reader --profile operator --profile cleanup config --quiet
+```
+
+Check image availability, database authentication, and proxy connectivity separately. Configure the accounts and workstation verifiers below before starting the MCP services.
 
 ## 2. Provide the external edge
 
-Use different HTTPS origins for the normal MeshCentral site and the MCP endpoint. Do not require workstation client certificates on the browser or agent routes. The proxy configuration is intentionally not included.
+Use different HTTPS origins for the normal MeshCentral site and the MCP endpoint. Do not require workstation client certificates on the browser or agent routes. The [gateway example](../deploy/Caddyfile) illustrates the MCP hostname only.
 
 - Expose only `POST /mcp/reader`, `POST /mcp/operator` and `POST /mcp/cleanup` for enabled roles on the MCP hostname. Verify client certificates against a dedicated client CA and enforce the expected hostname. Never publish backend port `8080` or MongoDB to the host.
 - Connect the proxy to each role's private bridge with a stable IPv4 address. Keep other peers off those bridges. The template requires Docker support for isolated internal bridges. The proxy must be able to reach MeshCentral; the backends must resolve and reach its trusted HTTPS origin through that proxy, including WebSocket upgrades for control and permitted relays. Plan private DNS and network aliases explicitly.
@@ -66,12 +78,57 @@ Each backend receives exactly three files under `/run/secrets/`:
 
 Keep native MeshCentral tokens on the server in remote mode. Do not put keys, tokens or passwords in Git, shell arguments, URLs, examples or chat.
 
-## 4. Enroll a reader workstation
+## 4. Enroll the workstation
 
-1. Install a runtime copy of `meshcentral-mcp/` outside Git and install its locked dependencies. Create a sibling `.local/meshcentral-mcp/` private directory. The relative location is part of the launcher contract.
-2. In a separate private staging directory, generate a workstation key and obtain a matching, valid, non-CA `clientAuth` certificate. Keep the CA signing key offline. Save `client.key` and `client.crt` as owner-only PEM files. Verify the issuer and fingerprint separately.
-3. Add a private `enrollment.json` with the MCP `origin`, an opaque `id` and `roles` initially set to `["reader"]`. Run `node /absolute/path/to/meshcentral-mcp/prepare-client.js` **from staging**. It generates independent keys offline. It neither grants access nor verifies CA trust. Never use partial output.
-4. Give only the approved entries from `verifiers.json` to the server administrator over an authenticated channel. Install `client.crt`, `client.key`, `reader-client.json` and the matching reader `server.json` in the private workstation directory. The role file uses the MCP origin; the scope file uses the MeshCentral origin.
-5. Register `/bin/sh` with arguments `/absolute/path/to/meshcentral-mcp/start.sh` and `--remote` as the `meshcentral` stdio server. Confirm that only the three reader tools appear. Validate group membership and test rejection of a wrong role and an unenrolled certificate in isolation.
+Use a separate identity for each workstation. Install a runtime copy of `meshcentral-mcp/` outside Git with [Node.js 26 in a supported location](SETUP.md#2-pi-workstation--install-and-request-a-certificate) and run `npm ci --ignore-scripts --no-audit` there. The launcher looks for `../.local/meshcentral-mcp/` relative to that copy, not your current shell directory.
 
-Do not omit `--remote`: no flag selects the separate loopback lab, and `--configured` uses a direct MeshCentral token instead. Neither is a fallback for failed remote authentication. See [interactive access](OPERATIONS.md#interactive-access) before enrolling another role.
+1. Set `umask 077`. In a new private staging directory, generate a workstation key and obtain a matching, valid, non-CA `clientAuth` certificate. Keep the CA signing key offline. Save `client.key` and `client.crt` as owner-only PEM files. Verify issuer and fingerprint independently.
+2. Create `enrollment.json` in staging. Replace the example MCP origin and opaque workstation ID. Use the approved roles for this workstation:
+
+   ```json
+   {"origin":"https://mcp.example.invalid","id":"station-01","roles":["reader","operator","cleanup"]}
+   ```
+
+3. From staging, run `node /absolute/path/to/meshcentral-mcp/prepare-client.js`. It generates independent keys offline. It neither grants access nor verifies CA trust. Never use partial output.
+4. Send **only the approved verifier records** from `verifiers.json` to the administrator over an authenticated channel. Add each record to the corresponding role’s `clients.json`, then start or recreate those services with the selected profiles. Verify the proxy, client certificate binding, role isolation, and scope before use.
+5. Install the following workstation files. Use private directories (`0700`) and regular owner-only files (`0600`). Each `server.json` matches the corresponding backend policy from [step 3](#3-provision-the-accounts-and-scope) and uses the **MeshCentral** origin. The generated `*-client.json` files use the **MCP** origin.
+
+```text
+meshcentral-mcp/                 installed code
+.local/meshcentral-mcp/          sibling private profile
+├── client.crt
+├── client.key
+├── reader-client.json
+├── operator-client.json
+├── cleanup-client.json
+├── server.json                 Reader policy
+├── operator/server.json        Operator policy
+└── cleanup/server.json         Cleanup policy
+```
+
+## 5. Connect Pi
+
+For **manual installations only**, use [Ovis with Herdr](SETUP.md#2-pi-workstation--install-and-request-a-certificate) with Pi's [automatic approval selection](OPERATIONS.md#interactive-access). Don't install the MeshCentral Git package. From the installed `meshcentral-mcp/` directory, run the commands below. Check for an existing entry first: `pi mcp add` replaces a matching `meshcentral` entry in `~/.pi/agent/mcp.json`. `--remote` is required here: omitting it selects a loopback lab; `--configured` selects direct token access.
+
+```sh
+pi mcp add meshcentral --exposure direct -- /bin/sh "$PWD/start.sh" --remote
+pi -e "$PWD/remote-operator.js"
+```
+
+For fewer roles, change or omit the last command using the table below. Reader alone never prompts. `pi-herdr-jev` is optional for all roles.
+
+`pi -e` loads the extension for one session. To make it persistent, add the absolute path to [remote-operator.js](../meshcentral-mcp/remote-operator.js) to the `extensions` array in `~/.pi/agent/settings.json`, preserving other settings. Start Pi normally in a fresh process, without `-e`. Load only one MeshCentral control extension. The [discovery helper](../meshcentral-mcp/meshcentral-discovery.js) can also be loaded to show active tools in search results.
+
+In `/mcp`, verify the three Reader tools. Check the expected server and groups, then [verify interactive access](OPERATIONS.md#interactive-access) on disposable targets. Test rejection of a wrong role and an unenrolled certificate in isolation. The privileged services are **not** generic MCP registrations: the workstation handles approvals, not the HTTP backends. Protect the certificate, private key, role keys, and policies together; someone with those credentials can bypass the prompts.
+
+## Choose fewer roles
+
+| Tools wanted | Compose profiles and enrollment roles | Interactive extension |
+| --- | --- | --- |
+| Inventory, Windows support, and removal | `reader`, `operator`, `cleanup` | `remote-operator.js` |
+| Inventory and removal | `reader`, `cleanup` | `remote-cleanup.js` |
+| Inventory only | `reader` | None; any compatible stdio client can launch `/bin/sh /absolute/path/to/meshcentral-mcp/start.sh --remote`. |
+
+The combined extension loads Cleanup as well as Operator. There is no Operator-only entry point for this three-policy setup. Do not grant an unwanted role just to satisfy the extension.
+
+For a new installation omit unused roles from enrollment, workstation files, and proxy routes. To remove existing access, switch or disable the extension, restart Pi, and [revoke that workstation’s verifier](OPERATIONS.md#troubleshooting-and-maintenance) for each removed role. Keep shared services running for other authorized workstations.

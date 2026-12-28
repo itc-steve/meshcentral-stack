@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { withRelay } from './lab-session.js';
 
 // One-frame bounds. Pixels are only ever decoded inside the offline sandboxed Chromium on the workstation.
@@ -153,11 +154,18 @@ function validatePayload(payload) {
 
 // Decode only pixels, offline, with the Chromium sandbox. Never load the interactive desktop client.
 const CHROMIUM = {
-  executablePath: '/usr/lib/chromium/chromium',
+  executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/lib/chromium/chromium',
   env: { PATH: '/usr/bin:/bin' },
   chromiumSandbox: true, timeout: 6000,
   args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
 };
+
+export function hasDecoder() {
+  try {
+    fs.accessSync(CHROMIUM.executablePath, fs.constants.X_OK);
+    return fs.statSync(CHROMIUM.executablePath).isFile();
+  } catch { return false; }
+}
 
 // Workstation: validate one full frame, then render it only in the offline sandboxed Chromium. Base64 JPEG out.
 export async function decodeTiles(payload, signal) {
@@ -194,5 +202,6 @@ export async function decodeTiles(payload, signal) {
 
 // Direct variant: the same split path, capture on the backend session and decode locally.
 export async function screenshot(session) {
+  if (!hasDecoder()) throw new Error('Missing screenshot decoder');
   return decodeTiles(await captureTiles(session), session.signal);
 }

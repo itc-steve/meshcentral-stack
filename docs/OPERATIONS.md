@@ -1,6 +1,6 @@
 # Using the integration
 
-[Overview](../README.md) · [Deployment](DEPLOYMENT.md)
+[Overview](../README.md) · [First install](SETUP.md) · [Manual deployment](DEPLOYMENT.md)
 
 ## Read inventory first
 
@@ -15,7 +15,7 @@ The examples below are tool arguments, not shell commands. Names and device-prov
 | Which devices were offline longest? | `mesh_list_devices` | `{"view":"oldest_offline","limit":10}` |
 | Do labels differ from hostnames? | `mesh_list_devices` | `{"view":"name_mismatches","limit":10}` |
 
-Statistics cover the approved groups, not necessarily the entire server. The ordinary list is limited to 100 records. Search accepts text or an exact node ID and cannot be combined with a view. Unavailable server CPU, memory and uptime are unknown, not zero. Label comparisons never rename devices.
+Statistics cover the approved groups, not necessarily the entire server. The ordinary list is limited to 100 records. Search accepts text or an exact node ID and cannot be combined with a view. Unavailable server CPU, memory and uptime are unknown, not zero. Label comparisons never rename devices. The [stats fixture](../meshcentral-mcp/test/stats.test.js) shows why unknown history matters: of 102 offline devices, one was last seen at least 30 days ago, one was seen more recently, and 100 had no recorded last contact.
 
 ### Find devices by account
 
@@ -36,13 +36,13 @@ Account searches, device `search` results and `mesh_device_status` include `last
 
 ## Interactive access
 
-Only enable privileged roles on a trusted workstation after testing denial, cancellation, target changes and a single approval against disposable devices. These clients need an interactive Pi host, not a second stdio registration.
+The [Git package](../extensions/meshcentral.js) registers the Reader automatically (`start.sh --pi`) and loads Operator and Cleanup together from `~/.pi/agent/meshcentral/`. Only interactive Pi exposes the eight controls. Don't also enable the manual launchers. Test denial, cancellation, target changes, and an approved action on disposable devices before production use.
 
-- **Cleanup only:** use [remote-cleanup.js](../meshcentral-mcp/remote-cleanup.js) with `cleanup-client.json` and `cleanup/server.json` in the private workstation directory.
-- **Operator and cleanup:** use [remote-operator.js](../meshcentral-mcp/remote-operator.js) **instead**, keeping the cleanup files and adding `operator-client.json` and `operator/server.json`. The combined client checks both policies and shares one approval queue. Do not grant cleanup just to test an operator.
-- **Approval provider:** the adapter expects a separately reviewed `ask_user` tool whose registered source is exactly `~/.pi/agent/extensions/meshcentral-approval.ts`. It is not included. The UI hint `Symbol.for('meshcentral.commandApproval')` does not grant permission. The [approval checks](../meshcentral-mcp/src/approval.js) and [synthetic tests](../meshcentral-mcp/test/control.test.js) define the request and result contract. Do not remove the source check or substitute an automated answer.
+- **Manual Operator and Cleanup installs:** load [remote-operator.js](../meshcentral-mcp/remote-operator.js). It checks both policies and shares one approval queue. For inventory alone or inventory with Cleanup, see [smaller setups](DEPLOYMENT.md#choose-fewer-roles).
+- **Approvals:** use [Pi in Ovis with Herdr](SETUP.md#2-pi-workstation--install-and-request-a-certificate). With no `ask_user`, Pi opens a read-only terminal review. Up/Down page through it. Enter defaults to denial; Esc cancels. Only on the last page can you press `a`, check **APPROVE ONCE**, then press Enter.
+- **Optional cards:** the [adapter](../meshcentral-mcp/src/approval.js) checks the user-level Git source `git:github.com/itc-steve/pi-herdr-jev@v0.0.6` and its exact `index.ts` path. The original provider at `~/.pi/agent/extensions/meshcentral-approval.ts` is supported for manual installs only. Load only one provider. An inactive, unrecognized or changed provider blocks the request rather than opening a second prompt. Trust your Pi packages and restrict access to Ovis: extension code runs with your permissions.
 
-Commands, screenshots and deletion stage a request. Use only the returned top-level `ask_user` call next. Review the exact target, operation and recipient. **Approve once executes it**; do not submit the action a second time. A timeout is not a denial. Check actual state before any further action.
+Call a command, screenshot or deletion alone. **Only if Pi returns a ticket**, make the supplied top-level `ask_user` call alone next. Review the exact target, operation and recipient. **Approve once executes it**; do not submit the action a second time. A timeout is not a denial. Check actual state before any further action.
 
 ### Windows support
 
@@ -58,6 +58,20 @@ After approval, `mesh_run_command` allows 120 seconds for the operator session, 
 Display `oldest_offline` rows first. Ask the operator to select exact records. Unknown last contact is not proof a device is retired. Use only the selected `reviewIds` in `mesh_delete_devices`, one batch of 1–10 per decision. A stale selection requires fresh inventory.
 
 Removal deletes the server record, history, notes and access links. It does not uninstall the agent or erase the computer. The agent may reconnect. The final check and removal are not atomic; a batch may partially succeed. Refresh inventory and reconcile each result rather than replaying the batch.
+
+## Run the offline tests
+
+From the repository root with Node.js 26, npm, Python 3.10+ and OpenSSL 3+ on PATH (Linux tested, macOS untested), run the following. With Homebrew, first use `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` so the Node fixtures don't select Apple's LibreSSL.
+
+```sh
+cd meshcentral-mcp
+npm ci --ignore-scripts --no-audit
+unset MESH_LAB_TEST
+npm test
+python3 -B ../deploy/test_setup.py
+```
+
+The [tests](../meshcentral-mcp/test/) use generated credentials and local fixtures. The Python 3.10+ [setup check](../deploy/test_setup.py) runs as a non-root user and creates a temporary CA, signs and enrolls a workstation, validates the gateway files and loads all 11 tools without sending a request to a device. No MeshCentral account, Windows agent, or Docker daemon is required. Browser-dependent tests skip without [the local screenshot decoder](SETUP.md#6-pi-workstation--verify-before-making-changes). Simulated Homebrew paths are not a macOS runtime test.
 
 ## Troubleshooting and maintenance
 
