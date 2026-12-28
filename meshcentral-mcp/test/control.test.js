@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { homedir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import win11, { commandRequest, registerControl } from '../src/control.js';
 import { checkOperator, operatorNode, timeline } from '../src/lab-session.js';
@@ -101,6 +102,7 @@ test('real in-process MCP: only interactive Pi gets the strict operator tools', 
     ['mesh_run_command', { command: 'x\u009by', shell: 'cmd' }],
     ['mesh_run_command', { command: 'x\u2028y', shell: 'powershell' }],
     ['mesh_run_command', { command: 'x', shell: 'bash' }],
+    ['mesh_run_command', { command: 'Get-Service', shell: 'powershell', preflight: 'LOW' }],
     ['mesh_run_command', { command: 'x', shell: 'powershell', runAsUser: 2 }], ['mesh_file_upload', { path: 'C:\\x', name: '../x' }]]) {
     await assert.rejects(tools.find(t => t.name === name).execute('id', args, undefined, undefined, ctx), /invalid/i);
   }
@@ -207,8 +209,14 @@ test('commands and screenshots stage; other non-approval tools dispatch with the
   t.after(async () => { for (const fn of hooks.session_shutdown) await fn(); });
   await hooks.session_start[0]({}, ctx);
   const cmd = tools.find(t => t.name === 'mesh_run_command');
+  const stage = (shell, command) => cmd.execute('id', { shell, command }, signal, undefined, ctx);
+  for (const wrapper of ['PowerShell.exe -Command Get-Service', 'p^w"sh" -Command Get-Service']) {
+    await assert.rejects(stage('cmd', wrapper), /directly for preflight/);
+  }
+  await assert.rejects(stage('powershell', 'Get-Servcie'), /Nothing staged.*Get-Service/);
+  await assert.rejects(stage('powershell', 'Clear-Disk -Number 2'), /Nothing staged.*disk/i);
   for (const shell of ['cmd', 'powershell']) {
-    const result = await cmd.execute('id', { shell, command: 'whoami' }, signal, undefined, ctx);
+    const result = await stage(shell, 'whoami');
     assert.match(result.content[0].text, /ask_user/);
     assert.match(cmd.description, /ask_user/);
     hooks.agent_settled[0]();
@@ -232,6 +240,18 @@ test('commands and screenshots stage; other non-approval tools dispatch with the
   assert.equal(sent.length, 7);
 });
 
+test('a missing analyzer blocks locally without revealing paths or command text', () => {
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { powerShellPreflight } from './src/preflight.js';
+    await assert.rejects(powerShellPreflight('Write-Output FixtureSecret'), error => {
+      assert.match(error.message, /validator failed/);
+      assert.doesNotMatch(error.message, /FixtureSecret|missing-home/);
+      return true;
+    });
+  `], { cwd: new URL('../', import.meta.url), env: { HOME: '/missing-home' }, timeout: 16000 });
+});
+
 test('fleet approval checks the live target, separates captures from commands and consumes one ticket', async t => {
   const { pi, ctx, hooks, tools } = fixture();
   const target = { nodeid: 'node//' + 'a'.repeat(64), meshid: 'mesh//' + 'b'.repeat(64), label: 'Desk\n1' };
@@ -240,7 +260,7 @@ test('fleet approval checks the live target, separates captures from commands an
   t.mock.method(Client.prototype, 'callTool', async request => {
     if (request.name === 'mesh_device_status') {
       assert.deepEqual(request.arguments, target);
-      return { content: [{ type: 'text', text: JSON.stringify({ name: target.label, online, windowsService: true }) }] };
+      return { content: [{ type: 'text', text: JSON.stringify({ name: target.label, online, windowsService: true, os: 'Windows Server 2012 R2 Standard' }) }] };
     }
     sent.push(request);
     return { content: [{ type: 'image', mimeType: 'image/jpeg', data: 'fixture' }] };
@@ -254,12 +274,14 @@ test('fleet approval checks the live target, separates captures from commands an
   }
   await assert.rejects(stage('mesh_screenshot', target), /Refresh/);
   online = true;
-  for (const [name, option] of [['mesh_run_command', 'Deny'], ['mesh_screenshot', 'Deny'], ['mesh_screenshot', 'Approve once']]) {
+  const original = { ...target, shell: 'powershell', command: 'Get-Service -Name EventLog | Select-Object Name,Status' };
+  for (const [name, option] of [['mesh_run_command', 'Deny'], ['mesh_run_command', 'altered'], ['mesh_run_command', 'Approve once'], ['mesh_screenshot', 'Deny'], ['mesh_screenshot', 'Approve once']]) {
     const cmd = name === 'mesh_run_command';
-    const data = cmd ? { ...target, shell: 'powershell', command: 'Write-Output 1' } : { ...target };
+    const data = cmd ? { ...original } : { ...target };
     const staged = await stage(name, data);
     data.label = 'changed';
-    assert.equal(sent.length, 0);
+    if (cmd) data.command = 'changed';
+    assert.equal(sent.length, cmd ? 0 : 1);
     const input = JSON.parse(staged.content[0].text.match(/\{"questions":.*\}/)[0]);
     const call = { type: 'toolCall', name: 'ask_user', id: name, arguments: structuredClone(input) };
     ctx.sessionManager.getLeafEntry = () => ({ message: { role: 'assistant', content: [call] } });
@@ -267,15 +289,17 @@ test('fleet approval checks the live target, separates captures from commands an
     hooks.tool_call[0](event, ctx);
     const q = { ...input.questions[0], id: 'question-1' };
     assert.match(q.header, cmd ? /PowerShell/ : /Screenshot/);
-    assert.match(q.prompt, cmd ? /Write-Output 1/ : /view-only/);
+    assert.match(q.prompt, cmd ? /PowerShell preflight: LOW.*Server 2012 R2 \/ PS 4\.0/ : /view-only/);
+    if (cmd) assert.ok(q.prompt.endsWith('Command:\n' + original.command));
     for (const value of [target.meshid, target.nodeid, JSON.stringify(target.label)]) assert.ok(q.prompt.includes(value));
-    event.details = { questions: [q], answers: [{ id: q.id, kind: 'single', option }], cancelled: false };
+    if (option === 'altered') q.prompt = q.prompt.replace('LOW', 'other');
+    event.details = { questions: [q], answers: [{ id: q.id, kind: 'single', option: option === 'altered' ? 'Approve once' : option }], cancelled: false };
     const result = await hooks.tool_result[0](event, ctx);
     if (option === 'Approve once') assert.equal(result.content[0].type, 'image');
     else assert.ok(result.isError);
     await hooks.tool_result[0](event, ctx);
   }
-  assert.deepEqual(sent, [{ name: 'mesh_screenshot', arguments: target }]);
+  assert.deepEqual(sent, [{ name: 'mesh_run_command', arguments: original }, { name: 'mesh_screenshot', arguments: target }]);
 });
 
 test('configured commands require an exact target, show server and pins, and bind the approved ID', async t => {
@@ -336,7 +360,9 @@ test('only the bound top-level question and one exact human choice can dispatch'
     const shell = mode === 'powershell' ? 'powershell' : 'cmd';
     const command = 'echo "C:\\Program Files"\r\n\techo done';
     const request = { name: 'mesh_run_command', arguments: { command, shell } };
-    const result = prepare(request, ctx, begin(ctx, 'id'));
+    const binding = begin(ctx, 'id');
+    if (shell === 'powershell') assert.ok(prepare(request, ctx, binding).isError);
+    const result = prepare(request, ctx, binding, undefined, shell === 'powershell' ? 'PowerShell preflight: HIGH risk' : undefined);
     request.arguments.command = 'changed';
     const input = JSON.parse(result.content[0].text.match(/\{"questions":.*\}/)[0]);
     const ticket = structuredClone(input);
@@ -352,7 +378,8 @@ test('only the bound top-level question and one exact human choice can dispatch'
     const q = { ...input.questions[0], id: 'question-1' };
     assert.equal(q[Symbol.for('meshcentral.commandApproval')], true);
     assert.equal(q.header, `${shell === 'cmd' ? 'CMD' : 'PowerShell'} · Win11-Lab · SYSTEM:`);
-    assert.equal(q.prompt, 'echo "C:\\Program Files"\n⇥   echo done\nExact command (JSON): ' + JSON.stringify(command));
+    assert.match(q.prompt, shell === 'cmd' ? /^CMD: UNCHECKED/ : /^PowerShell preflight: HIGH risk/);
+    assert.ok(q.prompt.endsWith('Command:\necho "C:\\Program Files"\n⇥   echo done\nExact command (JSON): ' + JSON.stringify(command)));
     assert.match(q.options[1].description, /MeshAgent service .*SYSTEM.*full machine access.*logged.*local\/test/);
     assert.doesNotMatch(JSON.stringify(q), /expir|changed|misleading/i);
     t.mock.timers.tick(86400000);

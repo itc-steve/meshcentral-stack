@@ -1,8 +1,10 @@
-"""First installation only. Never connects to MeshCentral or starts a service."""
+"""Workstation setup and first enrollment. Never connects to MeshCentral or starts a service."""
 import getpass
+import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import subprocess
@@ -35,18 +37,44 @@ def executable(paths, flag, pattern, requirement):
     raise SystemExit(f'Install {requirement}. Checked: {", ".join(paths)}')
 
 
+def mac_tool(relative, sha256=None):
+    # Intel Macs cannot use a fresh Homebrew install. Never resolve tools from PATH or an overridden HOME.
+    if sys.platform != 'darwin' or not os.getuid():
+        return ()
+    path = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    for part in ('.', '.local', 'lib', *Path(relative).parts):
+        path /= part
+        try:
+            stat = path.lstat()
+        except OSError:
+            return ()
+        if path.is_symlink() or stat.st_uid != os.getuid() or stat.st_mode & 0o022:
+            return ()
+    if not path.is_file() or (sha256 and hashlib.sha256(path.read_bytes()).hexdigest() != sha256):
+        return ()
+    return (str(path),)
+
+
 def node_path():
-    return executable(NODE, '--version', rb'v26\.', 'Node.js 26')
+    local = mac_tool('node-v26.15.1-darwin-x64/bin/node',
+                     'e1c662e6fbcaa462bebf5aad30346e71c77ee18fb4b82cce2acdef5613985bda')
+    return executable(NODE + local, '--version', rb'v26\.', 'Node.js 26')
 
 
 def openssl_path():
-    return executable(OPENSSL, 'version', rb'OpenSSL (?:[3-9]|[1-9][0-9]+)\.', 'OpenSSL 3+ (macOS: brew install openssl@3)')
+    local = mac_tool('openssl-3.5.10/bin/openssl')
+    return executable(OPENSSL + local, 'version', rb'OpenSSL (?:[3-9]|[1-9][0-9]+)\.', 'OpenSSL 3+ (see docs/SETUP.md)')
+
+
+def install():
+    import workstation
+    workstation.install(node_path(), HOME, HERE.parent / 'meshcentral-mcp')
 
 
 def doctor():
     print(f'Workstation: {sys.platform} | Python {sys.version.split()[0]}')
     if sys.platform == 'darwin':
-        print('macOS support is untested. Verify enrollment and denial before use.')
+        print('Check Ovis separately and verify enrollment and denial before use.')
     elif sys.platform != 'linux':
         raise SystemExit('Use a Linux or macOS workstation.')
     missing = sys.version_info < (3, 10)
@@ -65,12 +93,22 @@ def doctor():
         print(f'{name}: {path or "not found; install or check PATH in this terminal"}')
         if not path:
             missing = True
+    ovis = HOME / '.local/share/ovis/bin'
+    if (ovis / 'ovis-server.json').is_file() and not os.access(ovis / 'ovis-server', os.X_OK):
+        print('Ovis: release manifest found but server executable missing. Check OS security alerts before proceeding.')
+        missing = True
     browser = ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' if sys.platform == 'darwin'
                else '/usr/lib/chromium/chromium')
     print(f'Optional screenshots: {shutil.which(browser) or "missing " + browser}')
     package = HOME / '.pi/agent/git/github.com/itc-steve/pi-herdr-jev/index.ts'
     print('Optional pi-herdr-jev Git checkout:', 'found' if package.is_file() else 'not found')
     print('Pi verifies the active provider at runtime. No ask_user: review in the Pi terminal. Test denial before use.')
+    import workstation
+    try:
+        workstation.verify(node_path(), HOME, HERE.parent / 'meshcentral-mcp')
+    except (OSError, SystemExit, subprocess.SubprocessError):
+        print('PowerShell check failed. Run python3 deploy/setup.py install from the package root.')
+        missing = True
     if missing:
         raise SystemExit(1)
 
@@ -206,7 +244,7 @@ def server():
 
 
 if __name__ == '__main__':
-    actions = {'doctor': doctor, 'request': request, 'sign': sign, 'enroll': enroll,
+    actions = {'install': install, 'doctor': doctor, 'request': request, 'sign': sign, 'enroll': enroll,
                'enroll-local': lambda: enroll(local=True), 'server': server}
     if len(sys.argv) != 2 or sys.argv[1] not in actions:
         raise SystemExit('Usage: python3 setup.py ' + '|'.join(actions))
@@ -222,5 +260,5 @@ if __name__ == '__main__':
         raise SystemExit(f'{sys.argv[1]}: already exists: {error.filename}. Do not overwrite or reuse partial output.')
     except FileNotFoundError as error:
         raise SystemExit(f'{sys.argv[1]}: missing {error.filename}. Check the previous step and file locations.')
-    except (OSError, ValueError, EOFError, subprocess.CalledProcessError, getpass.GetPassWarning):
+    except (OSError, ValueError, EOFError, subprocess.SubprocessError, getpass.GetPassWarning):
         raise SystemExit(f'{sys.argv[1]}: check input files, terminal and prerequisites. Do not use partial output.')

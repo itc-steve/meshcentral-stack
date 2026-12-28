@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "sh start.sh",
-    "test": "node --test"
+    "test": "node --test && npm run test:powershell",
+    "test:powershell": "export PATH=\"$HOME/.local/share/meshcentral-preflight/powershell/7.7.1:$PATH\"; pwsh -NoProfile -NonInteractive -File test/ps-parse.ps1 && pwsh -NoProfile -NonInteractive -File test/ps-safety.ps1"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

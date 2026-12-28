@@ -17,6 +17,8 @@
 !/deploy/Caddyfile
 !/deploy/setup.py
 !/deploy/test_setup.py
+!/deploy/workstation.py
+!/deploy/intel-mac.sh
 !/extensions/
 !/extensions/meshcentral.js
 !/meshcentral-mcp/
@@ -25,6 +27,7 @@
 !/meshcentral-mcp/package.json
 !/meshcentral-mcp/package-lock.json
 !/meshcentral-mcp/start.sh
+!/meshcentral-mcp/check-preflight.js
 !/meshcentral-mcp/prepare-client.js
 !/meshcentral-mcp/remote-cleanup.js
 !/meshcentral-mcp/remote-operator.js
@@ -42,6 +45,12 @@
 !/meshcentral-mcp/src/lab-session.js
 !/meshcentral-mcp/src/mesh-client.js
 !/meshcentral-mcp/src/native-review.js
+!/meshcentral-mcp/src/preflight.js
+!/meshcentral-mcp/src/preflight.ps1
+!/meshcentral-mcp/src/preflight.sb
+!/meshcentral-mcp/src/ps-metadata.js
+!/meshcentral-mcp/src/ps-parse.ps1
+!/meshcentral-mcp/src/ps-safety.ps1
 !/meshcentral-mcp/src/profile.js
 !/meshcentral-mcp/src/remote-client.js
 !/meshcentral-mcp/src/screenshot.js
@@ -54,6 +63,11 @@
 !/meshcentral-mcp/test/errors.test.js
 !/meshcentral-mcp/test/inventory.test.js
 !/meshcentral-mcp/test/native-review.test.js
+!/meshcentral-mcp/test/mac-preflight.test.js
+!/meshcentral-mcp/test/preflight.test.js
+!/meshcentral-mcp/test/ps-metadata.test.js
+!/meshcentral-mcp/test/ps-parse.ps1
+!/meshcentral-mcp/test/ps-safety.ps1
 !/meshcentral-mcp/test/profile.test.js
 !/meshcentral-mcp/test/screenshot.test.js
 !/meshcentral-mcp/test/stats.test.js

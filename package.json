@@ -1,8 +1,11 @@
 {
   "name": "meshcentral-stack",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "type": "module",
+  "scripts": {
+    "postinstall": "python3 -B deploy/setup.py install"
+  },
   "pi": {
     "extensions": ["./extensions/meshcentral.js"]
   }

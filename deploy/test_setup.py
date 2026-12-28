@@ -1,15 +1,20 @@
 """Offline first-install smoke test: no network, accounts, Docker daemon or Pi settings."""
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import tarfile
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import patch
 
 import setup
+import workstation
 
 
 class Installation(unittest.TestCase):
@@ -27,7 +32,25 @@ class Installation(unittest.TestCase):
                 self.assertEqual(setup.node_path(), prefix + '/bin/node')
                 self.assertEqual(setup.openssl_path(), prefix + '/opt/openssl@3/bin/openssl')
 
-    def test_doctor(self):
+    def test_intel_mac_tool(self):
+        with tempfile.TemporaryDirectory() as temp, patch('sys.platform', 'darwin'), \
+                patch('pwd.getpwuid') as account:
+            account.return_value.pw_dir = temp
+            relative = 'tool/bin/fixture'
+            path = Path(temp) / '.local/lib' / relative
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'fixture')
+            checksum = hashlib.sha256(b'fixture').hexdigest()
+            self.assertEqual(setup.mac_tool(relative, checksum), (str(path),))
+            self.assertEqual(setup.mac_tool(relative, 'wrong'), ())
+            path.chmod(0o666)
+            self.assertEqual(setup.mac_tool(relative), ())
+            path.unlink()
+            path.symlink_to('/usr/bin/true')
+            self.assertEqual(setup.mac_tool(relative), ())
+
+    @patch('workstation.verify')
+    def test_doctor(self, verify):
         with tempfile.TemporaryDirectory() as temp, patch.object(setup, 'HOME', Path(temp)), \
                 patch('shutil.which', return_value='/bin/fixture') as which, patch('builtins.print') as log:
             setup.doctor()
@@ -45,10 +68,69 @@ class Installation(unittest.TestCase):
                 which.side_effect = lambda name: None if name in {'herdr', 'hc', 'herdr-core'} - {runtime} else '/bin/fixture'
                 setup.doctor()
             which.side_effect = None
+            ovis = Path(temp) / '.local/share/ovis/bin'
+            ovis.mkdir(parents=True)
+            (ovis / 'ovis-server.json').touch()
+            with self.assertRaises(SystemExit):
+                setup.doctor()
+            log.assert_any_call('Ovis: release manifest found but server executable missing. Check OS security alerts before proceeding.')
+            (ovis / 'ovis-server').touch(mode=0o700)
+            setup.doctor()
+            verify.side_effect = subprocess.CalledProcessError(1, 'node')
+            with self.assertRaises(SystemExit):
+                setup.doctor()
+            verify.side_effect = None
             which.return_value = None
             with self.assertRaises(SystemExit) as result:
                 setup.doctor()
             self.assertEqual(result.exception.code, 1)
+
+    def test_provision_checks_download_files_and_reuse(self):
+        data = b'fixture'
+        for name in ('pwsh', 'PSScriptAnalyzer.psd1'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / 'source'
+                target = Path(temp) / 'test space/1.0'
+                if name == 'pwsh':
+                    url = 'https://test.invalid/ps.tar.gz'
+                    with tarfile.open(source, 'w:gz') as tar:
+                        entry = tarfile.TarInfo(name)
+                        entry.size = len(data)
+                        tar.addfile(entry, io.BytesIO(data))
+                else:
+                    url = 'https://test.invalid/analyzer'
+                    with zipfile.ZipFile(source, 'w') as archive:
+                        archive.writestr(name, data)
+                        archive.writestr('_rels/.rels', 'not module data')
+                tree = hashlib.sha256(name.encode() + b'\0' + hashlib.sha256(data).digest()).hexdigest()
+                hashes = (hashlib.sha256(source.read_bytes()).hexdigest(), tree)
+                with patch('subprocess.run', side_effect=lambda args, **kw: shutil.copyfile(source, args[-2])) as fetch:
+                    with self.assertRaisesRegex(SystemExit, 'Download verification'):
+                        workstation.provision(target, url, ('bad', tree))
+                    self.assertFalse(target.exists())
+                    workstation.provision(target, url, hashes)
+                    workstation.provision(target, url, hashes)
+                    self.assertEqual(fetch.call_count, 2)
+                    self.assertEqual((target / name).read_bytes(), data)
+                    if name == 'pwsh':
+                        self.assertTrue(os.access(target / name, os.X_OK))
+                    (target / name).write_bytes(b'changed')
+                    with self.assertRaisesRegex(SystemExit, 'File verification'):
+                        workstation.provision(target, url, hashes)
+                    self.assertEqual((target / name).read_bytes(), b'changed')
+                    (target / name).unlink()
+                    (target / name).symlink_to(source)
+                    with self.assertRaisesRegex(SystemExit, 'non-symlink'):
+                        workstation.provision(target, url, hashes)
+                    self.assertEqual(fetch.call_count, 2)
+
+    def test_sandbox_is_mandatory_before_any_install(self):
+        for platform, required in [('darwin', 'sandbox-exec'), ('linux', 'bubblewrap')]:
+            with patch('sys.platform', platform), patch('platform.machine', return_value='arm64'), \
+                    patch('os.access', return_value=False), patch('subprocess.run') as process:
+                with self.assertRaisesRegex(SystemExit, required):
+                    workstation.install('node', None, None)
+                process.assert_not_called()
 
     def test_missing_prerequisites(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(setup, 'HOME', Path(temp)), \
@@ -85,7 +167,12 @@ class Installation(unittest.TestCase):
             old = os.umask(0o077)
             self.addCleanup(os.umask, old)
             node = home / 'node with spaces'
-            node.symlink_to(setup.node_path())
+            selected = Path(setup.node_path())
+            node.symlink_to(selected)
+            if 'node-v26.15.1-darwin-x64' in selected.parts:
+                local = home / '.local/lib' / selected.parents[1].name
+                local.parent.mkdir(parents=True)
+                local.symlink_to(selected.parents[1])
             with patch.object(setup, 'HOME', home), patch.object(setup, 'NODE', (str(node),)):
                 self.install(home)
 

@@ -66,7 +66,7 @@ test('no package: narrow native review shows the full bound command; only explic
   for (const choice of ['cancel', 'confirm', 'burst', 'approve']) {
     const args = { ...target, shell: 'cmd', command };
     ctx.ui.custom = (factory, options) => review(factory, options, (view, body) => {
-      for (const field of ['SYSTEM', 'fixture.invalid', target.meshid, target.nodeid, JSON.stringify(target.label), JSON.stringify(command), 'sglang/local']) assert.ok(body.includes(field));
+      for (const field of ['CMD: UNCHECKED', 'SYSTEM', 'fixture.invalid', target.meshid, target.nodeid, JSON.stringify(target.label), JSON.stringify(command), 'sglang/local']) assert.ok(body.includes(field));
       args.command = 'changed';
       if (choice === 'approve' || choice === 'burst') view.handleInput('a');
       if (choice === 'approve') assert.match(view.render(38).at(-1), /APPROVE ONCE/);
@@ -76,6 +76,25 @@ test('no package: narrow native review shows the full bound command; only explic
     assert.equal(Boolean(result.isError), choice !== 'approve');
   }
   assert.deepEqual(sent, [{ name: 'mesh_run_command', arguments: { ...target, shell: 'cmd', command } }]);
+});
+
+test('native PowerShell review shows risk and binds the checked command; rejection never opens review', async t => {
+  const { ctx, sent, call } = await fixture(t);
+  const args = { ...target, shell: 'powershell', command: 'Get-Service -Name EventLog' };
+  ctx.ui.custom = () => assert.fail('unexpected approval');
+  await assert.rejects(call('mesh_run_command', { ...args, command: 'Get-Servcie' }), /Nothing staged.*Get-Service/);
+  assert.deepEqual(sent, []);
+  const command = args.command;
+  ctx.ui.custom = (factory, options) => review(factory, options, (view, body) => {
+    assert.match(body, /PowerShell preflight: LOW risk/);
+    assert.ok(body.includes('Exact command (JSON): ' + JSON.stringify(command)));
+    args.command = 'changed';
+    view.handleInput('a');
+    assert.match(view.render(38).at(-1), /APPROVE ONCE/);
+    view.handleInput('confirm');
+  });
+  await call('mesh_run_command', args);
+  assert.deepEqual(sent, [{ name: 'mesh_run_command', arguments: { ...target, shell: 'powershell', command } }]);
 });
 
 test('native deletion review includes every offline row, not just the first page', async t => {

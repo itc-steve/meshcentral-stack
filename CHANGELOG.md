@@ -1,5 +1,34 @@
 # Changelog
 
+[Install v0.0.3](README.md#install-and-connect) · [Upgrade an existing installation](docs/OPERATIONS.md#upgrading) · [Release notes](https://github.com/itc-steve/meshcentral-stack/releases/tag/v0.0.3)
+
+| Version | Main change |
+| --- | --- |
+| [0.0.3](#003---2026-12-28) | Check PowerShell locally before approval. |
+| [0.0.2](#002---2026-12-28) | Connect Pi to an existing MeshCentral site with a dedicated gateway. |
+| [0.0.1](#001---2026-12-26) | Search inventory and separate Windows support from record removal. |
+
+## 0.0.3 - 2026-12-28
+
+### Workstation installation
+
+- The Pi Git package now provisions PowerShell 7.7.1, PSScriptAnalyzer 1.25.0, Windows compatibility profiles and locked MCP dependencies. The installer checks archive and extracted-file digests and runs the real sandbox before reporting success. `deploy/setup.py install` provides an explicit install or repair path; `doctor` runs an offline smoke test.
+- Added an [Intel Mac bootstrap](deploy/intel-mac.sh) for user-local Node.js 26, Python and OpenSSL. Linux uses Bubblewrap; macOS uses `sandbox-exec`. Missing sandbox support blocks installation and PowerShell review.
+- Pi can start before enrollment. A missing profile directory leaves MeshCentral inactive; an existing invalid profile still fails validation. Restart Pi after enrollment.
+
+### Command review
+
+- Interactive Pi now checks PowerShell syntax, Windows compatibility, command names, named parameters and required arguments **before** asking for approval. It suggests corrections and blocks unsupported constructs and destructive disk operations. Proposed commands are analyzed as text, not executed locally.
+- Both approval paths display the exact command, reference profile, risk level and warnings. An interrupted or failed check cannot create an approval. CMD remains unchecked; direct PowerShell wrappers are rejected.
+- This is a workstation change. [Upgrading from 0.0.2](docs/OPERATIONS.md#upgrading) does not require a new gateway, keys or MeshAgent deployment.
+
+### Setup and verification
+
+- The [quick start](README.md#install-and-connect) covers an existing MeshCentral installation. The [setup guide](docs/SETUP.md) includes exact permissions, login tokens, offline signing, Caddy mutual TLS, enrollment and a denial test. [Native Ovis Chat](docs/SETUP.md#native-pi-chat) uses Ovis’s own Pi integration, independently of the optional `pi-herdr-jev` approval provider.
+- Verified local installation, sandboxed preflight and denial on Linux x64 and Intel macOS Tahoe. Native Ovis Chat also worked on Intel macOS without `pi-herdr-jev`. This does not establish Apple Silicon, macOS screenshot decoding or live MeshCentral authentication from macOS.
+
+[Compare v0.0.2 to v0.0.3](https://github.com/itc-steve/meshcentral-stack/compare/v0.0.2...v0.0.3)
+
 ## 0.0.2 - 2026-12-28
 
 Connect Pi to an existing HTTPS MeshCentral site without replacing its server, database or agents. The [setup guide](https://github.com/itc-steve/meshcentral-stack/blob/v0.0.2/docs/SETUP.md) takes you from account creation to a first inventory lookup and a denied test command.
@@ -10,7 +39,7 @@ Connect Pi to an existing HTTPS MeshCentral site without replacing its server, d
 - Keep the workstation profile under `~/.pi/agent/meshcentral/`, outside the replaceable Git checkout. The new `--pi` launcher selects it; existing manual `--remote` profiles still work.
 - Use `deploy/setup.py doctor` to check prerequisites without changing the workstation. The setup helper generates a workstation key and CSR, signs the request offline with an encrypted CA, enrolls the client and prepares gateway configuration. It refuses existing identities.
 - Run the dedicated Linux gateway with Caddy, mutual TLS, separate role networks and separate credentials. MeshCentral login tokens stay on the gateway. The full-stack Compose example remains separate.
-- Detect Node.js 26 and OpenSSL 3+ in supported system and Homebrew locations. Added macOS workstation paths for Apple Silicon and Intel. **macOS is untested.**
+- Detect Node.js 26 and OpenSSL 3+ in supported system and Homebrew locations. Added macOS workstation paths for Apple Silicon and Intel. macOS had not been tested at the time of this release.
 
 ### Human approval and screenshots
 

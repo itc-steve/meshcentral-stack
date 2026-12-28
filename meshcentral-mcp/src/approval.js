@@ -105,7 +105,7 @@ export function approvals(pi, execute, site) {
     } finally { if (pending === p) clear(); }
   }
 
-  function prepare(request, ctx, binding, targets) {
+  function prepare(request, ctx, binding, targets, preflight) {
     if (pending) return { ...text('Resolve the outstanding approval first.'), isError: true };
     const p = { ...binding, cancel: new AbortController(), ticket: `MeshCentral ${randomUUID()}`, request: structuredClone(request) };
     if (!p.route) return { ...text('Approval blocked. Check for an inactive or untrusted ask_user provider. No action sent.'), isError: true };
@@ -132,10 +132,12 @@ export function approvals(pi, execute, site) {
         warning = 'May capture sensitive information. Image returned to Pi and retained in session history.';
       } else {
         const shell = args.shell === 'cmd' ? 'CMD' : 'PowerShell';
+        if (shell === 'PowerShell' && !preflight) return denied();
         header = `${shell} · ${target ? 'MeshCentral' : 'Win11-Lab'} · SYSTEM:`;
-        prompt = (scope ? scope + 'Command:\n' : '') + args.command.replace(/\r\n?/g, '\n').replaceAll('\t', '⇥   ');
+        const review = shell === 'CMD' ? 'CMD: UNCHECKED. No PowerShell syntax or safety analysis.' : preflight;
+        prompt = `${review}\n${scope}Command:\n` + args.command.replace(/\r\n?/g, '\n').replaceAll('\t', '⇥   ');
         // Distinguish literal whitespace markers and line endings even on a collapsed approval card.
-        if (p.route === 'native') prompt = `${scope}Exact command (JSON): ${visible(args.command)}`;
+        if (p.route === 'native') prompt = `${review}\n${scope}Exact command (JSON): ${visible(args.command)}`;
         else if (/[\r\n\t⇥↵]/u.test(args.command)) prompt += `\nExact command (JSON): ${visible(args.command)}`;
         warning = 'MeshAgent service (expected SYSTEM): full machine access. Command logged.';
       }

@@ -9,6 +9,7 @@ import test from 'node:test';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
+import extension from '../../extensions/meshcentral.js';
 import { cleanupSite } from '../remote-cleanup.js';
 import { operatorSite } from '../remote-operator.js';
 import { controlTools } from '../src/control.js';
@@ -29,6 +30,23 @@ function files(t) {
   const save = (name, data) => writeFileSync(new URL(name, dir), JSON.stringify(data), { mode: 0o600 });
   return { root, dir, save };
 }
+
+test('Pi starts without MeshCentral before enrollment but rejects a partial profile', t => {
+  const { root } = files(t);
+  const home = process.env.HOME;
+  t.after(() => { if (home === undefined) delete process.env.HOME; else process.env.HOME = home; });
+  process.env.HOME = root;
+  const hooks = {};
+  const pi = { on(name, fn) { hooks[name] = fn; } };
+  extension(pi);
+  assert.deepEqual(Object.keys(hooks), ['session_start']);
+  hooks.session_start({}, { hasUI: false });
+  const notices = [];
+  hooks.session_start({}, { hasUI: true, ui: { notify: text => notices.push(text) } });
+  assert.match(notices[0], /MeshCentral inactive: enroll/);
+  mkdirSync(join(root, '.pi/agent/meshcentral'), { recursive: true });
+  assert.throws(() => extension(pi), /Invalid private MeshCentral server.json/);
+});
 
 test('configured profile fails closed on unsafe origins, ambiguous pins and mismatched or linked token files', t => {
   const { dir, save } = files(t);

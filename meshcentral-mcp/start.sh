@@ -24,6 +24,12 @@ for node in /usr/bin/node /opt/homebrew/bin/node /usr/local/bin/node; do
     *) node='' ;;
   esac
 done
+if [ -z "$node" ] && [ "$(uname -s)" = Darwin ] && [ -n "${HOME:-}" ]; then
+  node="$HOME/.local/lib/node-v26.15.1-darwin-x64/bin/node"
+  # Only the exact Intel binary from the official archive is accepted outside system paths.
+  digest=$(env -i PATH="$PATH" /usr/bin/shasum -a 256 < "$node")
+  [ "${digest%% *}" = e1c662e6fbcaa462bebf5aad30346e71c77ee18fb4b82cce2acdef5613985bda ] || exit 1
+fi
 : "${node:?Node.js 26 not found in supported locations}"
 set -- "$node" --permission --allow-net \
   --allow-fs-read="$PWD/src" --allow-fs-read="$PWD/node_modules" --allow-fs-read="$PWD/package.json" \

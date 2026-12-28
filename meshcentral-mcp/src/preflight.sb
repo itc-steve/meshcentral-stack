@@ -1,0 +1,18 @@
+(version 1)
+(deny default)
+(deny network*)
+(allow process-exec (literal (param "PWSH")))
+(allow sysctl-read)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo")
+                   (global-name "com.apple.system.opendirectoryd.membership"))
+(allow file-read* file-map-executable
+    (subpath "/System/Library") (subpath "/usr/lib")
+    (subpath (param "RUNTIME")) (subpath (param "ANALYZER")))
+(allow file-read* (subpath "/usr/share")
+                  (literal (param "ENTRY")) (literal (param "PARSER")) (literal (param "SAFETY"))
+                  (literal "/dev/urandom") (literal "/dev/random") (literal "/private/etc/localtime"))
+; Tahoe dyld reads the root directory; .NET resolves both tools through their parents.
+(allow file-read* (literal "/"))
+(allow file-read-metadata (literal (param "SOURCE"))
+    (path-ancestors (param "RUNTIME")) (path-ancestors (param "ANALYZER")))
+(allow file-read* file-write* (subpath (param "SCRATCH")) (literal "/dev/null"))
